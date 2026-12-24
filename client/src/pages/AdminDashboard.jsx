@@ -1,12 +1,18 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useState, useEffect, useMemo } from 'react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
+import ConsoleShell from '../components/ConsoleShell';
 import AdminOperationsMap from '../components/admin/AdminOperationsMap';
 import { ProofReviewDialog, ConfirmActionDialog } from '../components/admin/AdminDialogs';
 import {
-  LifeBuoy,
+  EMERGENCY_CATEGORIES,
+  SEVERITY_LEVELS,
+  ACTIVE_MISSION_STATUSES,
+  getSeverityBadge,
+  getStatusBadge
+} from '../utils/badgeStyles';
+import {
   LayoutDashboard,
   Users,
   Map as MapIcon,
@@ -14,89 +20,23 @@ import {
   Truck,
   BarChart3,
   Settings,
-  Search,
-  Bell,
   Calendar,
-  ExternalLink,
-  LogOut,
   ShieldCheck,
-  Lock,
   ArrowRight,
   RefreshCw,
   Check,
-  CheckCheck,
-  Clock,
   Star,
   UserCheck,
   UserMinus,
   X,
   Trash2,
   AlertCircle,
-  HeartHandshake,
-  Menu
+  HeartHandshake
 } from 'lucide-react';
 
-const CATEGORY_ORDER = ['medical', 'fire', 'flood', 'earthquake', 'accident', 'other'];
-const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low'];
-const ACTIVE_MISSION_STATUSES = ['assigned', 'accepted', 'reached', 'in_progress'];
-
-const getInitials = (name = 'Admin') =>
-  name
-    .split(' ')
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() || '')
-    .join('') || 'AD';
-
-const getSeverityBadge = (severity) => {
-  switch (severity) {
-    case 'critical':
-      return 'bg-red-50 text-red-700 border-red-200';
-    case 'high':
-      return 'bg-orange-50 text-orange-700 border-orange-200';
-    case 'medium':
-      return 'bg-amber-50 text-amber-700 border-amber-200';
-    case 'low':
-    default:
-      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-  }
-};
-
-const getStatusBadge = (status) => {
-  switch (status) {
-    case 'confirmed':
-      return 'bg-emerald-50 text-emerald-800 border-emerald-200 font-bold';
-    case 'completed':
-      return 'bg-teal-50 text-teal-700 border-teal-200';
-    case 'pending':
-      return 'bg-amber-50 text-amber-700 border-amber-200';
-    case 'cancelled':
-    case 'rejected':
-      return 'bg-slate-100 text-slate-600 border-slate-200';
-    default:
-      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
-  }
-};
-
-const getNotifIconColor = (type) => {
-  switch (type) {
-    case 'new_request':
-      return 'text-red-600 bg-red-50';
-    case 'volunteer_assigned':
-    case 'volunteer_accepted':
-      return 'text-emerald-700 bg-emerald-50';
-    case 'rescue_completed':
-      return 'text-teal-700 bg-teal-50';
-    case 'user_cancelled':
-      return 'text-amber-600 bg-amber-50';
-    default:
-      return 'text-slate-500 bg-slate-100';
-  }
-};
-
 const AdminDashboard = () => {
-  const { user, logout } = useAuth();
-  const { socket, notifications, unreadCount, markAsRead, markAllAsRead } = useSocket();
+  const { user } = useAuth();
+  const { socket, unreadCount } = useSocket();
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [analytics, setAnalytics] = useState(null);
@@ -111,13 +51,9 @@ const AdminDashboard = () => {
   const [feedback, setFeedback] = useState(null);
 
   const [searchQuery, setSearchQuery] = useState('');
-  const [userRoleFilter, setUserRoleFilter] = useState('all'); // 'all' | 'volunteer' | 'pending' | 'user'
+  const [userRoleFilter, setUserRoleFilter] = useState('all');
   const [incidentStatusFilter, setIncidentStatusFilter] = useState('all');
-  const [showNotifications, setShowNotifications] = useState(false);
   const [socketConnected, setSocketConnected] = useState(Boolean(socket?.connected));
-
-  const mobileDrawerRef = useRef(null);
-  const notifRef = useRef(null);
 
   const todayFormatted = useMemo(
     () =>
@@ -139,16 +75,6 @@ const AdminDashboard = () => {
     const timer = setTimeout(() => setFeedback(null), 5000);
     return () => clearTimeout(timer);
   }, [feedback]);
-
-  useEffect(() => {
-    const handleOutsideClick = (e) => {
-      if (notifRef.current && !notifRef.current.contains(e.target)) {
-        setShowNotifications(false);
-      }
-    };
-    document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
-  }, []);
 
   const focusIncidentInQueue = (incidentId) => {
     setActiveTab('incidents');
@@ -215,15 +141,8 @@ const AdminDashboard = () => {
   }, []);
 
   useEffect(() => {
-    if (!socket) {
-      setSocketConnected(false);
-      return;
-    }
+    if (!socket) return;
 
-    setSocketConnected(Boolean(socket.connected));
-
-    const handleConnect = () => setSocketConnected(true);
-    const handleDisconnect = () => setSocketConnected(false);
     const handleLocationUpdate = (data) => {
       setVolunteerLocations((prev) => ({
         ...prev,
@@ -235,14 +154,10 @@ const AdminDashboard = () => {
       fetchData();
     };
 
-    socket.on('connect', handleConnect);
-    socket.on('disconnect', handleDisconnect);
     socket.on('volunteer-location-updated', handleLocationUpdate);
     socket.on('notification', handleNotification);
 
     return () => {
-      socket.off('connect', handleConnect);
-      socket.off('disconnect', handleDisconnect);
       socket.off('volunteer-location-updated', handleLocationUpdate);
       socket.off('notification', handleNotification);
     };
@@ -323,19 +238,6 @@ const AdminDashboard = () => {
     }
   };
 
-  const handleNotifClick = (notif) => {
-    if (!notif.read) {
-      markAsRead(notif._id);
-    }
-    setShowNotifications(false);
-    if (notif?.referenceId) {
-      const incidentId =
-        typeof notif.referenceId === 'object' ? notif.referenceId._id : notif.referenceId;
-      focusIncidentInQueue(incidentId);
-    }
-  };
-
-  // Derived operational metrics
   const approvedVolunteers = useMemo(
     () => volunteers.filter((v) => v.isApproved && v.status === 'active'),
     [volunteers]
@@ -475,113 +377,6 @@ const AdminDashboard = () => {
       ]
     }
   ];
-
-  const selectTab = (tabId) => {
-    setActiveTab(tabId);
-    if (mobileDrawerRef.current?.open) {
-      mobileDrawerRef.current.close();
-    }
-  };
-
-  const renderSidebarContent = (isMobile = false) => (
-    <div className="flex h-full flex-col justify-between bg-white">
-      <div>
-        <div className="border-b border-slate-100 px-5 py-4">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-700 text-white shadow-xs">
-                <LifeBuoy size={20} strokeWidth={2.3} />
-              </div>
-              <div>
-                <p className="text-sm font-extrabold tracking-tight text-slate-900">The Saviour</p>
-                <p className="text-[11px] text-slate-500">Together for a safer tomorrow</p>
-              </div>
-            </div>
-            {isMobile && (
-              <button
-                type="button"
-                autoFocus
-                onClick={() => mobileDrawerRef.current?.close()}
-                aria-label="Close navigation menu"
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
-              >
-                <X size={18} />
-              </button>
-            )}
-          </div>
-
-          <div className="mt-3.5 inline-flex w-full items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-1.5 text-[11px] font-semibold text-emerald-800">
-            <ShieldCheck size={14} className="shrink-0 text-emerald-700" />
-            <span>Admin Command Console</span>
-          </div>
-        </div>
-
-        <nav aria-label="Admin navigation" className="space-y-5 px-3 py-5">
-          {navSections.map((section) => (
-            <div key={section.label}>
-              <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                {section.label}
-              </p>
-              <ul className="space-y-1">
-                {section.items.map((item) => {
-                  const Icon = item.icon;
-                  const isActive = activeTab === item.id;
-                  return (
-                    <li key={item.id}>
-                      <button
-                        type="button"
-                        onClick={() => selectTab(item.id)}
-                        aria-current={isActive ? 'page' : undefined}
-                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
-                          isActive
-                            ? 'bg-emerald-700 text-white shadow-xs'
-                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2.5">
-                          <Icon size={16} />
-                          <span>{item.label}</span>
-                        </span>
-                        {item.badge !== null && item.badge !== undefined && (
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                              isActive
-                                ? 'bg-white/20 text-white'
-                                : 'bg-amber-100 text-amber-800'
-                            }`}
-                          >
-                            {item.badge}
-                          </span>
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
-        </nav>
-      </div>
-
-      <div className="border-t border-slate-100 p-4 space-y-3">
-        <div className="flex items-center justify-between text-[11px]">
-          <span className="font-medium text-slate-500">RBAC &amp; JWT Security</span>
-          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
-            <Lock size={11} /> Active
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={logout}
-          className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-50"
-        >
-          <LogOut size={14} />
-          <span>Sign Out Console</span>
-        </button>
-      </div>
-    </div>
-  );
 
   const renderUserTable = () => (
     <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
@@ -914,805 +709,603 @@ const AdminDashboard = () => {
   );
 
   return (
-    <div className="min-h-screen bg-[#f8fafc] text-slate-800 lg:flex">
-      {/* Desktop Left Sidebar */}
-      <aside className="hidden w-64 shrink-0 border-r border-slate-200 bg-white lg:sticky lg:top-0 lg:block lg:h-screen">
-        {renderSidebarContent(false)}
-      </aside>
-
-      {/* Mobile Navigation Drawer (< lg) */}
-      <dialog
-        ref={mobileDrawerRef}
-        aria-label="Admin navigation menu"
-        onClick={(e) => {
-          if (e.target === mobileDrawerRef.current) {
-            mobileDrawerRef.current.close();
-          }
-        }}
-        className="m-0 h-dvh max-h-none w-72 max-w-[85vw] border-r border-slate-200 bg-white p-0 shadow-2xl"
-      >
-        {renderSidebarContent(true)}
-      </dialog>
-
-      {/* Main Content Area */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* Top Utility Header */}
-        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 sm:px-6">
-          <div className="flex flex-1 items-center gap-3">
-            <button
-              type="button"
-              onClick={() => mobileDrawerRef.current?.showModal()}
-              aria-label="Open navigation menu"
-              className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 lg:hidden"
-            >
-              <Menu size={18} />
-            </button>
-
-            <div className="relative w-full max-w-md">
-              <Search
-                size={15}
-                className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-slate-400"
-              />
-              <input
-                type="search"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search emergencies, volunteers, users, audit records..."
-                aria-label="Search dashboard records"
-                className="w-full rounded-xl border border-slate-200 bg-slate-50/80 py-2 pr-3 pl-9 text-xs text-slate-800 placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2.5">
-            <div
-              className={`hidden items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold md:inline-flex ${
-                socketConnected
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                  : 'border-amber-200 bg-amber-50 text-amber-700'
-              }`}
-            >
-              <span
-                className={`h-1.5 w-1.5 rounded-full ${
-                  socketConnected ? 'bg-emerald-600' : 'bg-amber-500'
-                }`}
-              />
-              <span>{socketConnected ? 'System Optimal' : 'Socket Syncing'}</span>
-            </div>
-
-            <div className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 xl:inline-flex">
-              <Calendar size={13} className="text-slate-400" />
-              <span>{todayFormatted}</span>
-            </div>
-
-            <button
-              type="button"
-              onClick={fetchData}
-              disabled={loading}
-              aria-label="Refresh dashboard data"
-              title="Refresh data"
-              className="rounded-xl border border-slate-200 bg-white p-2 text-slate-500 transition hover:bg-slate-50 hover:text-slate-800"
-            >
-              <RefreshCw size={15} className={loading ? 'animate-spin text-emerald-700' : ''} />
-            </button>
-
-            {/* Notifications Popover */}
-            <div ref={notifRef} className="relative">
-              <button
-                type="button"
-                onClick={() => setShowNotifications((prev) => !prev)}
-                aria-label="Open notifications"
-                className="relative rounded-xl border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-50"
-              >
-                <Bell size={16} />
-                {unreadCount > 0 && (
-                  <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
-                    {unreadCount}
-                  </span>
-                )}
-              </button>
-
-              {showNotifications && (
-                <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
-                  <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-3">
-                    <h3 className="text-xs font-bold text-slate-800">Alerts &amp; Notifications</h3>
-                    {unreadCount > 0 && (
-                      <button
-                        type="button"
-                        onClick={markAllAsRead}
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800"
-                      >
-                        <CheckCheck size={13} /> Mark all read
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
-                    {notifications.length === 0 ? (
-                      <div className="p-6 text-center text-xs text-slate-400">
-                        No notifications received yet
-                      </div>
-                    ) : (
-                      notifications.map((notif) => (
-                        <button
-                          key={notif._id}
-                          type="button"
-                          onClick={() => handleNotifClick(notif)}
-                          className={`flex w-full gap-3 p-3 text-left text-xs transition hover:bg-slate-50 ${
-                            notif.read ? 'bg-white' : 'bg-emerald-50/40'
-                          }`}
-                        >
-                          <div
-                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${getNotifIconColor(
-                              notif.type
-                            )}`}
-                          >
-                            <LifeBuoy size={13} />
-                          </div>
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <p className={`font-semibold ${notif.read ? 'text-slate-500' : 'text-slate-900'}`}>
-                              {notif.title}
-                            </p>
-                            <p className="break-words text-slate-500">{notif.message}</p>
-                            <p className="flex items-center gap-1 pt-0.5 text-[10px] text-slate-400">
-                              <Clock size={10} />
-                              {new Date(notif.createdAt).toLocaleTimeString([], {
-                                hour: '2-digit',
-                                minute: '2-digit'
-                              })}
-                            </p>
-                          </div>
-                        </button>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <Link
-              to="/"
-              className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 sm:inline-flex"
-            >
-              <span>Public Site</span>
-              <ExternalLink size={12} />
-            </Link>
-
-            <div className="flex items-center gap-2.5 pl-1">
-              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-700 text-xs font-bold text-white">
-                {getInitials(user?.name)}
+    <ConsoleShell
+      consoleBadge="Admin Command Console"
+      roleSubtitle="Platform Admin"
+      navSections={navSections}
+      activeTab={activeTab}
+      onSelectTab={setActiveTab}
+      searchQuery={searchQuery}
+      onSearchChange={setSearchQuery}
+      searchPlaceholder="Search emergencies, volunteers, users, audit records..."
+      loading={loading}
+      onRefresh={fetchData}
+      onNotificationClick={(notif) => {
+        if (notif?.referenceId) {
+          const id = typeof notif.referenceId === 'object' ? notif.referenceId._id : notif.referenceId;
+          focusIncidentInQueue(id);
+        }
+      }}
+      feedback={feedback}
+      onDismissFeedback={() => setFeedback(null)}
+      onSocketStatusChange={setSocketConnected}
+    >
+      {activeTab === 'dashboard' && (
+        <div className="space-y-6">
+          {/* Hero Command Banner */}
+          <section className="flex flex-col justify-between gap-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:flex-row lg:items-center">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-800">
+                  <ShieldCheck size={13} /> Authoritative Command
+                </span>
+                <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+                  <Calendar size={13} /> {todayFormatted}
+                </span>
               </div>
-              <div className="hidden text-left sm:block">
-                <p className="text-xs font-bold leading-tight text-slate-900">{user?.name}</p>
-                <p className="text-[10px] font-medium text-slate-500">Platform Admin</p>
+
+              <div>
+                <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-[26px]">
+                  Welcome, {user?.name || 'Administrator'}!
+                </h1>
+                <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+                  Multi-Zone Emergency Dispatch Command &amp; Real-Time Rescue Coordination Panel.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('live_map')}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800"
+                >
+                  <MapIcon size={14} />
+                  <span>Open Live Map</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('incidents')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  <ShieldAlert size={14} />
+                  <span>Dispatch Queue</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('users')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                >
+                  <Users size={14} />
+                  <span>Manage Users</span>
+                </button>
               </div>
             </div>
-          </div>
-        </header>
 
-        {/* Main Workspace Canvas */}
-        <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 p-4 sm:p-6">
-          {feedback && (
-            <div
-              role="status"
-              className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs font-semibold ${
-                feedback.type === 'error'
-                  ? 'border-red-200 bg-red-50 text-red-700'
-                  : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-              }`}
-            >
-              <span>{feedback.message}</span>
-              <button
-                type="button"
-                onClick={() => setFeedback(null)}
-                aria-label="Dismiss notification"
-                className="rounded p-0.5 hover:bg-black/5"
-              >
-                <X size={14} />
-              </button>
-            </div>
-          )}
+            <div className="w-full shrink-0 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 lg:w-80">
+              <div className="mb-3 flex items-center gap-2">
+                <span
+                  className={`h-2 w-2 rounded-full ${
+                    socketConnected ? 'bg-emerald-600' : 'bg-amber-500'
+                  }`}
+                />
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                  System Health: {socketConnected ? 'Optimal' : 'Syncing'}
+                </span>
+              </div>
 
-          {/* TAB 1: DASHBOARD OVERVIEW */}
-          {activeTab === 'dashboard' && (
-            <div className="space-y-6">
-              {/* Hero Command Banner */}
-              <section className="flex flex-col justify-between gap-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:flex-row lg:items-center">
-                <div className="space-y-3">
-                  <div className="flex flex-wrap items-center gap-3">
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-800">
-                      <ShieldCheck size={13} /> Authoritative Command
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
-                      <Calendar size={13} /> {todayFormatted}
-                    </span>
-                  </div>
-
-                  <div>
-                    <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-[26px]">
-                      Welcome, {user?.name || 'Administrator'}!
-                    </h1>
-                    <p className="mt-1 text-xs text-slate-500 sm:text-sm">
-                      Multi-Zone Emergency Dispatch Command &amp; Real-Time Rescue Coordination Panel.
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => selectTab('live_map')}
-                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800"
-                    >
-                      <MapIcon size={14} />
-                      <span>Open Live Map</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => selectTab('incidents')}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-                    >
-                      <ShieldAlert size={14} />
-                      <span>Dispatch Queue</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => selectTab('users')}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
-                    >
-                      <Users size={14} />
-                      <span>Manage Users</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* System Health Panel */}
-                <div className="w-full shrink-0 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 lg:w-80">
-                  <div className="mb-3 flex items-center gap-2">
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        socketConnected ? 'bg-emerald-600' : 'bg-amber-500'
-                      }`}
-                    />
-                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
-                      System Health: {socketConnected ? 'Optimal' : 'Syncing'}
-                    </span>
-                  </div>
-
-                  <div className="space-y-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-500">Database Sync</span>
-                      <span className="font-semibold text-emerald-700">
-                        {analytics ? 'Online (MongoDB)' : 'Connecting...'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-500">Socket Broker</span>
-                      <span
-                        className={`font-semibold ${
-                          socketConnected ? 'text-emerald-700' : 'text-amber-600'
-                        }`}
-                      >
-                        {socketConnected ? 'Active (WebSocket)' : 'Reconnecting'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-500">RBAC &amp; JWT Guard</span>
-                      <span className="font-semibold text-emerald-700">Enforced</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-slate-500">Pending Approvals</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setUserRoleFilter('pending');
-                          selectTab('users');
-                        }}
-                        className={`font-semibold hover:underline ${
-                          pendingVolunteersCount === 0 ? 'text-emerald-700' : 'text-amber-700'
-                        }`}
-                      >
-                        {pendingVolunteersCount === 0
-                          ? 'Zero Backlog'
-                          : `${pendingVolunteersCount} Pending`}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </section>
-
-              {/* 4 KPI Summary Cards */}
-              <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                <button
-                  type="button"
-                  onClick={() => selectTab('users')}
-                  className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs transition hover:border-emerald-300"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-                      <Users size={18} />
-                    </div>
-                    <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                      Live Database
-                    </span>
-                  </div>
-                  <p className="mt-4 text-3xl font-extrabold text-slate-900">{totalAccountsCount}</p>
-                  <p className="mt-1 text-xs font-semibold text-slate-700">
-                    Registered Users &amp; Volunteers
-                  </p>
-                  <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
-                    <span>
-                      {analytics?.stats?.totalUsers ?? citizens.length} citizens ·{' '}
-                      {analytics?.stats?.totalVolunteers ?? volunteers.length} responders
-                    </span>
-                    <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => selectTab('incidents')}
-                  className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs transition hover:border-emerald-300"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-                      <ShieldAlert size={18} />
-                    </div>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                        pendingRequestsCount > 0
-                          ? 'bg-amber-50 text-amber-700'
-                          : 'bg-emerald-50 text-emerald-700'
-                      }`}
-                    >
-                      {pendingRequestsCount > 0 ? `${pendingRequestsCount} Pending` : 'All Triaged'}
-                    </span>
-                  </div>
-                  <p className="mt-4 text-3xl font-extrabold text-slate-900">
-                    {analytics?.stats?.totalRequests ?? incidents.length}
-                  </p>
-                  <p className="mt-1 text-xs font-semibold text-slate-700">Total Disaster Alerts</p>
-                  <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
-                    <span>
-                      Across {Object.keys(analytics?.categoryBreakdown || {}).length} emergency
-                      categories
-                    </span>
-                    <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => selectTab('live_map')}
-                  className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs transition hover:border-emerald-300"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-                      <MapIcon size={18} />
-                    </div>
-                    <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                      {onlineVolunteersCount} Online
-                    </span>
-                  </div>
-                  <p className="mt-4 text-3xl font-extrabold text-slate-900">{activeRescuesCount}</p>
-                  <p className="mt-1 text-xs font-semibold text-slate-700">Active Rescue Missions</p>
-                  <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
-                    <span>Live volunteer field tracking</span>
-                    <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
-                  </div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => selectTab('missions')}
-                  className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs transition hover:border-emerald-300"
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-                      <HeartHandshake size={18} />
-                    </div>
-                    <span
-                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
-                        awaitingReviewCount > 0
-                          ? 'bg-amber-50 text-amber-700'
-                          : 'bg-emerald-50 text-emerald-700'
-                      }`}
-                    >
-                      {awaitingReviewCount > 0 ? `${awaitingReviewCount} Need Review` : 'All Verified'}
-                    </span>
-                  </div>
-                  <p className="mt-4 text-3xl font-extrabold text-slate-900">{confirmedCount}</p>
-                  <p className="mt-1 text-xs font-semibold text-slate-700">Confirmed Resolutions</p>
-                  <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
-                    <span>
-                      {awaitingReviewCount > 0
-                        ? 'Review submitted proof'
-                        : 'Verified rescue completions'}
-                    </span>
-                    <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
-                  </div>
-                </button>
-              </section>
-
-              {/* Bottom 2-Column Breakdown & Readiness */}
-              <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                {/* Left: Emergency Breakdown by Category */}
-                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                  <div className="mb-5 flex items-start justify-between">
-                    <div>
-                      <h2 className="text-sm font-bold text-slate-900">
-                        Emergency Breakdown by Category
-                      </h2>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        Current incident distribution across registered response categories
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => selectTab('analytics')}
-                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-800"
-                    >
-                      Analytics Ledger →
-                    </button>
-                  </div>
-
-                  <div className="space-y-4">
-                    {CATEGORY_ORDER.map((category) => {
-                      const count = analytics?.categoryBreakdown?.[category] || 0;
-                      const total = analytics?.stats?.totalRequests || incidents.length || 0;
-                      const pct = total > 0 ? Math.round((count / total) * 100) : 0;
-
-                      return (
-                        <div key={category} className="space-y-1.5">
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="flex items-center gap-2 font-semibold capitalize text-slate-700">
-                              <span className="h-2 w-2 rounded-full bg-emerald-600" />
-                              {category}
-                            </span>
-                            <span className="font-semibold text-slate-700">
-                              {count} alerts{' '}
-                              <span className="font-normal text-slate-400">({pct}%)</span>
-                            </span>
-                          </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                            <div
-                              className="h-full rounded-full bg-emerald-600 transition-all duration-300"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Right: Responder Readiness & Priority Queue */}
-                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                  <div className="mb-5 flex items-start justify-between">
-                    <div>
-                      <h2 className="text-sm font-bold text-slate-900">
-                        Responder Readiness &amp; Active Queue
-                      </h2>
-                      <p className="mt-0.5 text-xs text-slate-500">
-                        Real-time volunteer availability and priority emergency dispatches
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => selectTab('incidents')}
-                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-800"
-                    >
-                      Manage Queue →
-                    </button>
-                  </div>
-
-                  <div className="space-y-4">
-                    {/* Volunteer Readiness Bar */}
-                    {(() => {
-                      const totalVol = volunteers.length;
-                      const onlinePct =
-                        totalVol > 0 ? Math.round((onlineVolunteersCount / totalVol) * 100) : 0;
-                      return (
-                        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
-                          <div className="flex items-center justify-between gap-2">
-                            <p className="text-xs font-bold text-slate-900">
-                              Volunteer Field Readiness
-                            </p>
-                            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
-                              {onlinePct}% Online
-                            </span>
-                          </div>
-                          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                            <div
-                              className="h-full rounded-full bg-emerald-700 transition-all duration-300"
-                              style={{ width: `${onlinePct}%` }}
-                            />
-                          </div>
-                          <p className="mt-2 text-[11px] text-slate-500">
-                            {approvedVolunteers.length} of {totalVol} volunteers approved ·{' '}
-                            {onlineVolunteersCount} online now
-                          </p>
-                        </div>
-                      );
-                    })()}
-
-                    {/* Top Priority Alerts */}
-                    <div className="space-y-2">
-                      {priorityQueuePreview.length === 0 ? (
-                        <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
-                          No active or pending emergencies right now
-                        </div>
-                      ) : (
-                        priorityQueuePreview.map((inc) => (
-                          <div
-                            key={inc._id}
-                            className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3"
-                          >
-                            <div className="min-w-0">
-                              <p className="truncate text-xs font-bold text-slate-900">
-                                {inc.title}
-                              </p>
-                              <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
-                                <span
-                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${getSeverityBadge(
-                                    inc.severity
-                                  )}`}
-                                >
-                                  {inc.severity}
-                                </span>
-                                <span className="capitalize">{inc.status.replace('_', ' ')}</span>
-                              </div>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                inc.status === 'completed'
-                                  ? setSelectedIncidentForReview(inc)
-                                  : focusIncidentInQueue(inc._id)
-                              }
-                              className="shrink-0 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100"
-                            >
-                              {inc.status === 'completed' ? 'Review Proof' : 'Dispatch'}
-                            </button>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </section>
-            </div>
-          )}
-
-          {/* TAB 2: USERS & RESPONDERS */}
-          {activeTab === 'users' && renderUserTable()}
-
-          {/* TAB 3: LIVE OPERATIONS MAP */}
-          {activeTab === 'live_map' && (
-            <AdminOperationsMap
-              incidents={incidents}
-              volunteers={volunteers}
-              volunteerLocations={volunteerLocations}
-              onInspectIncident={focusIncidentInQueue}
-            />
-          )}
-
-          {/* TAB 4: EMERGENCY REQUESTS */}
-          {activeTab === 'incidents' &&
-            renderIncidentsTable(
-              'Emergency Dispatch Queue',
-              'Triage incoming alerts, assign approved responders, and review completed rescues',
-              filteredIncidents,
-              true
-            )}
-
-          {/* TAB 5: RESCUE MISSIONS */}
-          {activeTab === 'missions' &&
-            renderIncidentsTable(
-              'Rescue Missions Lifecycle',
-              'Track active volunteer dispatches, review uploaded proof, and confirm completions',
-              missionIncidents,
-              false
-            )}
-
-          {/* TAB 6: ANALYTICS & AUDIT */}
-          {activeTab === 'analytics' && analytics && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-              {/* Audit Trails */}
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-2">
-                <div className="mb-4 flex items-center justify-between">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900">Operations Audit Trails</h2>
-                    <p className="text-xs text-slate-500">
-                      Recent authenticated administrative and dispatch actions
-                    </p>
-                  </div>
-                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
-                    {analytics.recentActivities.length} Recent
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Database Sync</span>
+                  <span className="font-semibold text-emerald-700">
+                    {analytics ? 'Online (MongoDB)' : 'Connecting...'}
                   </span>
                 </div>
-
-                <div className="max-h-[460px] space-y-3 overflow-y-auto pr-1">
-                  {analytics.recentActivities.length === 0 ? (
-                    <p className="py-10 text-center text-xs text-slate-400">
-                      No audit logs recorded yet
-                    </p>
-                  ) : (
-                    analytics.recentActivities
-                      .filter((log) =>
-                        !normalizedQuery
-                          ? true
-                          : log.action?.toLowerCase().includes(normalizedQuery) ||
-                            log.user?.name?.toLowerCase().includes(normalizedQuery)
-                      )
-                      .map((log) => (
-                        <div
-                          key={log._id}
-                          className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs"
-                        >
-                          <div className="flex items-start justify-between gap-2">
-                            <span className="font-mono font-bold text-emerald-700">{log.action}</span>
-                            <span className="text-[11px] text-slate-500">
-                              {new Date(log.createdAt).toLocaleString()}
-                            </span>
-                          </div>
-                          <div className="text-slate-600">
-                            Executed by:{' '}
-                            <span className="font-semibold text-slate-900">
-                              {log.user?.name || 'System'} ({log.user?.role || 'system'})
-                            </span>
-                          </div>
-                          {log.details && Object.keys(log.details).length > 0 && (
-                            <div className="rounded-lg border border-slate-200 bg-white p-2 font-mono text-[10px] text-slate-500">
-                              {JSON.stringify(log.details)}
-                            </div>
-                          )}
-                        </div>
-                      ))
-                  )}
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Socket Broker</span>
+                  <span
+                    className={`font-semibold ${
+                      socketConnected ? 'text-emerald-700' : 'text-amber-600'
+                    }`}
+                  >
+                    {socketConnected ? 'Active (WebSocket)' : 'Reconnecting'}
+                  </span>
                 </div>
-              </div>
-
-              {/* Severity & Category Breakdown */}
-              <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <div>
-                  <h2 className="mb-3 text-sm font-bold text-slate-900">Severity Breakdown</h2>
-                  <div className="space-y-3 text-xs">
-                    {SEVERITY_ORDER.map((severity) => {
-                      const count = analytics.severityBreakdown?.[severity] || 0;
-                      const total = analytics.stats?.totalRequests || 0;
-                      const pct = total > 0 ? Math.round((count / total) * 100) : 0;
-
-                      return (
-                        <div key={severity} className="space-y-1">
-                          <div className="flex justify-between font-medium text-slate-600">
-                            <span className="capitalize">{severity}</span>
-                            <span className="font-bold text-slate-800">
-                              {count} ({pct}%)
-                            </span>
-                          </div>
-                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                            <div
-                              className={`h-full rounded-full ${
-                                severity === 'critical'
-                                  ? 'bg-red-500'
-                                  : severity === 'high'
-                                    ? 'bg-orange-500'
-                                    : severity === 'medium'
-                                      ? 'bg-amber-500'
-                                      : 'bg-emerald-600'
-                              }`}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">RBAC &amp; JWT Guard</span>
+                  <span className="font-semibold text-emerald-700">Enforced</span>
                 </div>
-
-                <div>
-                  <h2 className="mb-3 text-sm font-bold text-slate-900">Category Breakdown</h2>
-                  <div className="space-y-3 text-xs">
-                    {CATEGORY_ORDER.map((cat) => {
-                      const count = analytics.categoryBreakdown?.[cat] || 0;
-                      const total = analytics.stats?.totalRequests || 0;
-                      const pct = total > 0 ? Math.round((count / total) * 100) : 0;
-
-                      return (
-                        <div key={cat} className="space-y-1">
-                          <div className="flex justify-between font-medium text-slate-600">
-                            <span className="capitalize">{cat}</span>
-                            <span className="font-bold text-slate-800">
-                              {count} ({pct}%)
-                            </span>
-                          </div>
-                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                            <div
-                              className="h-full rounded-full bg-emerald-600"
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* TAB 7: SYSTEM SETTINGS */}
-          {activeTab === 'settings' && (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <h2 className="text-base font-bold text-slate-900">Administrator Profile</h2>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Authenticated operator details for this command console session
-                </p>
-
-                <dl className="mt-5 space-y-3 text-xs">
-                  <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
-                    <dt className="font-medium text-slate-500">Operator Name</dt>
-                    <dd className="font-bold text-slate-900">{user?.name}</dd>
-                  </div>
-                  <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
-                    <dt className="font-medium text-slate-500">Email Address</dt>
-                    <dd className="font-semibold text-slate-800">{user?.email}</dd>
-                  </div>
-                  <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
-                    <dt className="font-medium text-slate-500">Access Role</dt>
-                    <dd className="font-bold uppercase text-emerald-700">{user?.role}</dd>
-                  </div>
-                </dl>
-              </div>
-
-              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-                <h2 className="text-base font-bold text-slate-900">Platform Telemetry &amp; Sync</h2>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Live backend API, database, and WebSocket transport diagnostics
-                </p>
-
-                <dl className="mt-5 space-y-3 text-xs">
-                  <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
-                    <dt className="font-medium text-slate-500">API Connection</dt>
-                    <dd className="font-semibold text-emerald-700">
-                      {analytics ? 'Connected' : 'Pending'}
-                    </dd>
-                  </div>
-                  <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
-                    <dt className="font-medium text-slate-500">Real-Time Socket</dt>
-                    <dd
-                      className={`font-semibold ${
-                        socketConnected ? 'text-emerald-700' : 'text-amber-600'
-                      }`}
-                    >
-                      {socketConnected ? 'Connected (WebSocket)' : 'Disconnected / Reconnecting'}
-                    </dd>
-                  </div>
-                  <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
-                    <dt className="font-medium text-slate-500">Unread Alerts</dt>
-                    <dd className="font-semibold text-slate-900">{unreadCount}</dd>
-                  </div>
-                </dl>
-
-                <div className="mt-5 flex justify-end">
+                <div className="flex items-center justify-between">
+                  <span className="text-slate-500">Pending Approvals</span>
                   <button
                     type="button"
-                    onClick={fetchData}
-                    disabled={loading}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-800"
+                    onClick={() => {
+                      setUserRoleFilter('pending');
+                      setActiveTab('users');
+                    }}
+                    className={`font-semibold hover:underline ${
+                      pendingVolunteersCount === 0 ? 'text-emerald-700' : 'text-amber-700'
+                    }`}
                   >
-                    <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
-                    <span>Sync All Feeds</span>
+                    {pendingVolunteersCount === 0
+                      ? 'Zero Backlog'
+                      : `${pendingVolunteersCount} Pending`}
                   </button>
                 </div>
               </div>
             </div>
-          )}
-        </main>
-      </div>
+          </section>
 
-      {/* Native <dialog> Modals */}
+          {/* 4 KPI Summary Cards */}
+          <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            <button
+              type="button"
+              onClick={() => setActiveTab('users')}
+              className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs transition hover:border-emerald-300"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                  <Users size={18} />
+                </div>
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  Live Database
+                </span>
+              </div>
+              <p className="mt-4 text-3xl font-extrabold text-slate-900">{totalAccountsCount}</p>
+              <p className="mt-1 text-xs font-semibold text-slate-700">
+                Registered Users &amp; Volunteers
+              </p>
+              <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
+                <span>
+                  {analytics?.stats?.totalUsers ?? citizens.length} citizens ·{' '}
+                  {analytics?.stats?.totalVolunteers ?? volunteers.length} responders
+                </span>
+                <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('incidents')}
+              className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs transition hover:border-emerald-300"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                  <ShieldAlert size={18} />
+                </div>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                    pendingRequestsCount > 0
+                      ? 'bg-amber-50 text-amber-700'
+                      : 'bg-emerald-50 text-emerald-700'
+                  }`}
+                >
+                  {pendingRequestsCount > 0 ? `${pendingRequestsCount} Pending` : 'All Triaged'}
+                </span>
+              </div>
+              <p className="mt-4 text-3xl font-extrabold text-slate-900">
+                {analytics?.stats?.totalRequests ?? incidents.length}
+              </p>
+              <p className="mt-1 text-xs font-semibold text-slate-700">Total Disaster Alerts</p>
+              <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
+                <span>
+                  Across {Object.keys(analytics?.categoryBreakdown || {}).length} emergency categories
+                </span>
+                <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('live_map')}
+              className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs transition hover:border-emerald-300"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                  <MapIcon size={18} />
+                </div>
+                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                  {onlineVolunteersCount} Online
+                </span>
+              </div>
+              <p className="mt-4 text-3xl font-extrabold text-slate-900">{activeRescuesCount}</p>
+              <p className="mt-1 text-xs font-semibold text-slate-700">Active Rescue Missions</p>
+              <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
+                <span>Live volunteer field tracking</span>
+                <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('missions')}
+              className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs transition hover:border-emerald-300"
+            >
+              <div className="flex items-center justify-between">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                  <HeartHandshake size={18} />
+                </div>
+                <span
+                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                    awaitingReviewCount > 0
+                      ? 'bg-amber-50 text-amber-700'
+                      : 'bg-emerald-50 text-emerald-700'
+                  }`}
+                >
+                  {awaitingReviewCount > 0 ? `${awaitingReviewCount} Need Review` : 'All Verified'}
+                </span>
+              </div>
+              <p className="mt-4 text-3xl font-extrabold text-slate-900">{confirmedCount}</p>
+              <p className="mt-1 text-xs font-semibold text-slate-700">Confirmed Resolutions</p>
+              <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
+                <span>
+                  {awaitingReviewCount > 0 ? 'Review submitted proof' : 'Verified rescue completions'}
+                </span>
+                <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
+              </div>
+            </button>
+          </section>
+
+          {/* Bottom 2-Column Breakdown & Readiness */}
+          <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+              <div className="mb-5 flex items-start justify-between">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Emergency Breakdown by Category
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Current incident distribution across registered response categories
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('analytics')}
+                  className="text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+                >
+                  Analytics Ledger →
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                {EMERGENCY_CATEGORIES.map((category) => {
+                  const count = analytics?.categoryBreakdown?.[category] || 0;
+                  const total = analytics?.stats?.totalRequests || incidents.length || 0;
+                  const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+
+                  return (
+                    <div key={category} className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="flex items-center gap-2 font-semibold capitalize text-slate-700">
+                          <span className="h-2 w-2 rounded-full bg-emerald-600" />
+                          {category}
+                        </span>
+                        <span className="font-semibold text-slate-700">
+                          {count} alerts{' '}
+                          <span className="font-normal text-slate-400">({pct}%)</span>
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+              <div className="mb-5 flex items-start justify-between">
+                <div>
+                  <h2 className="text-sm font-bold text-slate-900">
+                    Responder Readiness &amp; Active Queue
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    Real-time volunteer availability and priority emergency dispatches
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('incidents')}
+                  className="text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+                >
+                  Manage Queue →
+                </button>
+              </div>
+
+              <div className="space-y-4">
+                {(() => {
+                  const totalVol = volunteers.length;
+                  const onlinePct =
+                    totalVol > 0 ? Math.round((onlineVolunteersCount / totalVol) * 100) : 0;
+                  return (
+                    <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="text-xs font-bold text-slate-900">Volunteer Field Readiness</p>
+                        <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                          {onlinePct}% Online
+                        </span>
+                      </div>
+                      <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                        <div
+                          className="h-full rounded-full bg-emerald-700 transition-all duration-300"
+                          style={{ width: `${onlinePct}%` }}
+                        />
+                      </div>
+                      <p className="mt-2 text-[11px] text-slate-500">
+                        {approvedVolunteers.length} of {totalVol} volunteers approved ·{' '}
+                        {onlineVolunteersCount} online now
+                      </p>
+                    </div>
+                  );
+                })()}
+
+                <div className="space-y-2">
+                  {priorityQueuePreview.length === 0 ? (
+                    <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
+                      No active or pending emergencies right now
+                    </div>
+                  ) : (
+                    priorityQueuePreview.map((inc) => (
+                      <div
+                        key={inc._id}
+                        className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-bold text-slate-900">{inc.title}</p>
+                          <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
+                            <span
+                              className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${getSeverityBadge(
+                                inc.severity
+                              )}`}
+                            >
+                              {inc.severity}
+                            </span>
+                            <span className="capitalize">{inc.status.replace('_', ' ')}</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            inc.status === 'completed'
+                              ? setSelectedIncidentForReview(inc)
+                              : focusIncidentInQueue(inc._id)
+                          }
+                          className="shrink-0 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100"
+                        >
+                          {inc.status === 'completed' ? 'Review Proof' : 'Dispatch'}
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {activeTab === 'users' && renderUserTable()}
+
+      {activeTab === 'live_map' && (
+        <AdminOperationsMap
+          incidents={incidents}
+          volunteers={volunteers}
+          volunteerLocations={volunteerLocations}
+          onInspectIncident={focusIncidentInQueue}
+        />
+      )}
+
+      {activeTab === 'incidents' &&
+        renderIncidentsTable(
+          'Emergency Dispatch Queue',
+          'Triage incoming alerts, assign approved responders, and review completed rescues',
+          filteredIncidents,
+          true
+        )}
+
+      {activeTab === 'missions' &&
+        renderIncidentsTable(
+          'Rescue Missions Lifecycle',
+          'Track active volunteer dispatches, review uploaded proof, and confirm completions',
+          missionIncidents,
+          false
+        )}
+
+      {activeTab === 'analytics' && analytics && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-2">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">Operations Audit Trails</h2>
+                <p className="text-xs text-slate-500">
+                  Recent authenticated administrative and dispatch actions
+                </p>
+              </div>
+              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                {analytics.recentActivities.length} Recent
+              </span>
+            </div>
+
+            <div className="max-h-[460px] space-y-3 overflow-y-auto pr-1">
+              {analytics.recentActivities.length === 0 ? (
+                <p className="py-10 text-center text-xs text-slate-400">
+                  No audit logs recorded yet
+                </p>
+              ) : (
+                analytics.recentActivities
+                  .filter((log) =>
+                    !normalizedQuery
+                      ? true
+                      : log.action?.toLowerCase().includes(normalizedQuery) ||
+                        log.user?.name?.toLowerCase().includes(normalizedQuery)
+                  )
+                  .map((log) => (
+                    <div
+                      key={log._id}
+                      className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <span className="font-mono font-bold text-emerald-700">{log.action}</span>
+                        <span className="text-[11px] text-slate-500">
+                          {new Date(log.createdAt).toLocaleString()}
+                        </span>
+                      </div>
+                      <div className="text-slate-600">
+                        Executed by:{' '}
+                        <span className="font-semibold text-slate-900">
+                          {log.user?.name || 'System'} ({log.user?.role || 'system'})
+                        </span>
+                      </div>
+                      {log.details && Object.keys(log.details).length > 0 && (
+                        <div className="rounded-lg border border-slate-200 bg-white p-2 font-mono text-[10px] text-slate-500">
+                          {JSON.stringify(log.details)}
+                        </div>
+                      )}
+                    </div>
+                  ))
+              )}
+            </div>
+          </div>
+
+          <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+            <div>
+              <h2 className="mb-3 text-sm font-bold text-slate-900">Severity Breakdown</h2>
+              <div className="space-y-3 text-xs">
+                {SEVERITY_LEVELS.map((severity) => {
+                  const count = analytics.severityBreakdown?.[severity] || 0;
+                  const total = analytics.stats?.totalRequests || 0;
+                  const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+
+                  return (
+                    <div key={severity} className="space-y-1">
+                      <div className="flex justify-between font-medium text-slate-600">
+                        <span className="capitalize">{severity}</span>
+                        <span className="font-bold text-slate-800">
+                          {count} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className={`h-full rounded-full ${
+                            severity === 'critical'
+                              ? 'bg-red-500'
+                              : severity === 'high'
+                                ? 'bg-orange-500'
+                                : severity === 'medium'
+                                  ? 'bg-amber-500'
+                                  : 'bg-emerald-600'
+                          }`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <h2 className="mb-3 text-sm font-bold text-slate-900">Category Breakdown</h2>
+              <div className="space-y-3 text-xs">
+                {EMERGENCY_CATEGORIES.map((cat) => {
+                  const count = analytics.categoryBreakdown?.[cat] || 0;
+                  const total = analytics.stats?.totalRequests || 0;
+                  const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+
+                  return (
+                    <div key={cat} className="space-y-1">
+                      <div className="flex justify-between font-medium text-slate-600">
+                        <span className="capitalize">{cat}</span>
+                        <span className="font-bold text-slate-800">
+                          {count} ({pct}%)
+                        </span>
+                      </div>
+                      <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full bg-emerald-600"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'settings' && (
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+            <h2 className="text-base font-bold text-slate-900">Administrator Profile</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Authenticated operator details for this command console session
+            </p>
+
+            <dl className="mt-5 space-y-3 text-xs">
+              <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
+                <dt className="font-medium text-slate-500">Operator Name</dt>
+                <dd className="font-bold text-slate-900">{user?.name}</dd>
+              </div>
+              <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
+                <dt className="font-medium text-slate-500">Email Address</dt>
+                <dd className="font-semibold text-slate-800">{user?.email}</dd>
+              </div>
+              <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
+                <dt className="font-medium text-slate-500">Access Role</dt>
+                <dd className="font-bold uppercase text-emerald-700">{user?.role}</dd>
+              </div>
+            </dl>
+          </div>
+
+          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+            <h2 className="text-base font-bold text-slate-900">Platform Telemetry &amp; Sync</h2>
+            <p className="mt-0.5 text-xs text-slate-500">
+              Live backend API, database, and WebSocket transport diagnostics
+            </p>
+
+            <dl className="mt-5 space-y-3 text-xs">
+              <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
+                <dt className="font-medium text-slate-500">API Connection</dt>
+                <dd className="font-semibold text-emerald-700">
+                  {analytics ? 'Connected' : 'Pending'}
+                </dd>
+              </div>
+              <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
+                <dt className="font-medium text-slate-500">Real-Time Socket</dt>
+                <dd
+                  className={`font-semibold ${
+                    socketConnected ? 'text-emerald-700' : 'text-amber-600'
+                  }`}
+                >
+                  {socketConnected ? 'Connected (WebSocket)' : 'Disconnected / Reconnecting'}
+                </dd>
+              </div>
+              <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
+                <dt className="font-medium text-slate-500">Unread Alerts</dt>
+                <dd className="font-semibold text-slate-900">{unreadCount}</dd>
+              </div>
+            </dl>
+
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                onClick={fetchData}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-800"
+              >
+                <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                <span>Sync All Feeds</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <ProofReviewDialog
         incident={selectedIncidentForReview}
         onConfirm={handleConfirmResolution}
@@ -1728,7 +1321,7 @@ const AdminDashboard = () => {
         }}
         onClose={() => setConfirmAction(null)}
       />
-    </div>
+    </ConsoleShell>
   );
 };
 
