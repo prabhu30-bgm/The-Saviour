@@ -1,5 +1,11 @@
 import React, { createContext, useState, useEffect, useContext } from 'react';
 import api from '../services/api';
+import {
+  getAccessToken,
+  setAuthSession,
+  setStoredUser,
+  clearAuthSession
+} from '../utils/authStorage';
 
 const AuthContext = createContext(null);
 
@@ -7,15 +13,16 @@ export const AuthProvider = ({ children }) => {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  // Fetch user profile on mount if token exists
+  // Fetch user profile on mount if this tab has an active session token
   useEffect(() => {
     const initializeAuth = async () => {
-      const token = localStorage.getItem('accessToken');
+      const token = getAccessToken();
       if (token) {
         try {
           const res = await api.get('/auth/me');
           if (res.data.status === 'success') {
             setUser(res.data.data.user);
+            setStoredUser(res.data.data.user);
           }
         } catch (error) {
           console.error('Initial profile fetch failed:', error.message);
@@ -34,9 +41,7 @@ export const AuthProvider = ({ children }) => {
       const res = await api.post('/auth/login', { email, password, role });
       if (res.data.status === 'success') {
         const { user: loggedUser, accessToken, refreshToken } = res.data.data;
-        localStorage.setItem('accessToken', accessToken);
-        localStorage.setItem('refreshToken', refreshToken);
-        localStorage.setItem('user', JSON.stringify(loggedUser));
+        setAuthSession({ user: loggedUser, accessToken, refreshToken });
         setUser(loggedUser);
         setLoading(false);
         return { success: true, user: loggedUser };
@@ -56,9 +61,7 @@ export const AuthProvider = ({ children }) => {
       const res = await api.post('/auth/register', userData);
       if (res.data.status === 'success') {
         const { user: registeredUser, accessToken, refreshToken } = res.data.data;
-        localStorage.setItem('accessToken', accessToken);
-        localStorage.setItem('refreshToken', refreshToken);
-        localStorage.setItem('user', JSON.stringify(registeredUser));
+        setAuthSession({ user: registeredUser, accessToken, refreshToken });
         setUser(registeredUser);
         setLoading(false);
         return { success: true, user: registeredUser };
@@ -78,16 +81,14 @@ export const AuthProvider = ({ children }) => {
     } catch (err) {
       console.error('Logout API request failed:', err.message);
     } finally {
-      localStorage.removeItem('accessToken');
-      localStorage.removeItem('refreshToken');
-      localStorage.removeItem('user');
+      clearAuthSession();
       setUser(null);
       setLoading(false);
     }
   };
 
   const updateProfileState = (updatedUser) => {
-    localStorage.setItem('user', JSON.stringify(updatedUser));
+    setStoredUser(updatedUser);
     setUser(updatedUser);
   };
 

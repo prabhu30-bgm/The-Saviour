@@ -1,8 +1,14 @@
 import axios from 'axios';
+import {
+  getAccessToken,
+  getRefreshToken,
+  setAuthTokens,
+  clearAuthSession
+} from '../utils/authStorage';
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL || (import.meta.env.PROD ? '/api' : 'http://localhost:5000/api'),
-  withCredentials: true, // Allow cookies
+  withCredentials: false, // Per-tab Bearer tokens prevent cross-tab cookie collisions
   headers: {
     'Content-Type': 'application/json'
   }
@@ -10,10 +16,10 @@ const api = axios.create({
 
 const refreshUrl = `${api.defaults.baseURL}/auth/refresh`;
 
-// Request Interceptor: Inject JWT token into headers
+// Request Interceptor: Inject this tab's JWT token into headers
 api.interceptors.request.use(
   (config) => {
-    const token = localStorage.getItem('accessToken');
+    const token = getAccessToken();
     if (token) {
       config.headers.Authorization = `Bearer ${token}`;
     }
@@ -33,7 +39,7 @@ api.interceptors.response.use(
       originalRequest._retry = true;
       
       try {
-        const refreshToken = localStorage.getItem('refreshToken');
+        const refreshToken = getRefreshToken();
         if (!refreshToken) {
           throw new Error('No refresh token available');
         }
@@ -46,8 +52,7 @@ api.interceptors.response.use(
         if (refreshResponse.data.status === 'success') {
           const { accessToken, refreshToken: newRefreshToken } = refreshResponse.data.data;
           
-          localStorage.setItem('accessToken', accessToken);
-          localStorage.setItem('refreshToken', newRefreshToken);
+          setAuthTokens(accessToken, newRefreshToken);
           
           // Retry the original request with new token
           originalRequest.headers.Authorization = `Bearer ${accessToken}`;
@@ -55,9 +60,7 @@ api.interceptors.response.use(
         }
       } catch {
         console.error('Refresh token expired or invalid, forcing logout');
-        localStorage.removeItem('accessToken');
-        localStorage.removeItem('refreshToken');
-        localStorage.removeItem('user');
+        clearAuthSession();
         
         // Only redirect if we are not already on the login/register page
         if (!window.location.pathname.includes('/login') && !window.location.pathname.includes('/register')) {

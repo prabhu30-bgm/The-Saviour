@@ -93,13 +93,16 @@ const init = (httpServer) => {
 
     socket.on('disconnect', async () => {
       console.log(`Socket Disconnected: User ${socket.user.name} [Socket: ${socket.id}]`);
-      await User.findByIdAndUpdate(userId, { isOnline: false, socketId: null });
+      const remainingSockets = await io.in(`user:${userId}`).fetchSockets();
+      if (remainingSockets.length === 0) {
+        await User.findByIdAndUpdate(userId, { isOnline: false, socketId: null });
 
-      if (userRole === ROLES.VOLUNTEER) {
-        io.to(`role:${ROLES.ADMIN}`).emit('volunteer-status-change', {
-          userId,
-          isOnline: false
-        });
+        if (userRole === ROLES.VOLUNTEER) {
+          io.to(`role:${ROLES.ADMIN}`).emit('volunteer-status-change', {
+            userId,
+            isOnline: false
+          });
+        }
       }
     });
   });

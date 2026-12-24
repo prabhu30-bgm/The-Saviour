@@ -2,6 +2,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
 import { useAuth } from './AuthContext';
 import api from '../services/api';
+import { getAccessToken } from '../utils/authStorage';
 
 const SocketContext = createContext(null);
 
@@ -40,8 +41,8 @@ export const SocketProvider = ({ children }) => {
     // Connect to Socket.IO server
     const socketUrl = import.meta.env.VITE_SOCKET_URL || (import.meta.env.PROD ? window.location.origin : 'http://localhost:5000');
     const newSocket = io(socketUrl, {
-      auth: {
-        token: localStorage.getItem('accessToken')
+      auth: (cb) => {
+        cb({ token: getAccessToken() });
       },
       transports: ['websocket'] // Force websocket for stability
     });

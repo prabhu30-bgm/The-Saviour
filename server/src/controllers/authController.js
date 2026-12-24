@@ -97,12 +97,8 @@ const login = async (req, res, next) => {
     user.refreshToken = refreshToken;
     await user.save({ validateBeforeSave: false });
 
-    // Set HTTPOnly cookie for refresh token (optional enhancement)
-    res.cookie('token', accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      maxAge: 15 * 60 * 1000 // 15 mins
-    });
+    // Clear any legacy auth cookie so sessions remain isolated per browser tab
+    res.clearCookie('token');
 
     user.password = undefined;
     user.refreshToken = undefined;
@@ -175,7 +171,7 @@ const logout = async (req, res, next) => {
     // Clear refresh token in database
     await User.findByIdAndUpdate(userId, { refreshToken: null });
 
-    // Clear cookie
+    // Clear any legacy auth cookie
     res.clearCookie('token');
 
     // Log Activity
