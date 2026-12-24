@@ -20,19 +20,8 @@ const seedData = async () => {
     await ActivityLog.deleteMany({});
     console.log('Cleared all database collections (Users, EmergencyRequests, Notifications, ActivityLogs).');
 
-    // 1. Seed Admins
+    // 1. Seed Admin
     const admin = await User.create({
-      name: 'Central Admin Commander',
-      email: 'admin@disaster.com',
-      mobile: '9876543210',
-      password: 'adminpassword',
-      role: ROLES.ADMIN,
-      isApproved: true,
-      status: 'active'
-    });
-    console.log('Seeded Admin: admin@disaster.com / adminpassword');
-
-    const admin2 = await User.create({
       name: 'Basavaprabhu Kudenatti (Admin)',
       email: 'basavaprabhukudenatti@gmail.com',
       mobile: '9876543211',
@@ -42,17 +31,6 @@ const seedData = async () => {
       status: 'active'
     });
     console.log('Seeded Admin: basavaprabhukudenatti@gmail.com / Prabhuman@1310');
-
-    const admin3 = await User.create({
-      name: 'Abhijeet Gavane (Admin)',
-      email: 'abhijeetGavane@gmail.com',
-      mobile: '9876543212',
-      password: 'Abhijeet@2026',
-      role: ROLES.ADMIN,
-      isApproved: true,
-      status: 'active'
-    });
-    console.log('Seeded Admin: abhijeetGavane@gmail.com / Abhijeet@2026');
 
     // 2. Seed Victim/User
     const victim = await User.create({
