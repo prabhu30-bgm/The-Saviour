@@ -1,5 +1,6 @@
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
+const connectDB = require('../config/db');
 const User = require('../models/User');
 const { ROLES } = require('../constants');
 
@@ -17,6 +18,7 @@ const init = (httpServer) => {
   // JWT Middleware for Socket Authentication
   io.use(async (socket, next) => {
     try {
+      await connectDB();
       const token = socket.handshake.auth.token || socket.handshake.query.token;
       if (!token) {
         return next(new Error('Authentication error: Token missing'));
