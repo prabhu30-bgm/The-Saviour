@@ -1,107 +1,210 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Link } from 'react-router-dom';
 import api from '../services/api';
+import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
-import Navbar from '../components/Navbar';
-import { MapContainer, TileLayer, Marker, Popup, Polyline } from 'react-leaflet';
-import L from 'leaflet';
-import markerShadow from 'leaflet/dist/images/marker-shadow.png';
-import { Users, LifeBuoy, ShieldAlert, BarChart3, Map, RefreshCw, Check, X, ShieldAlert as AlertIcon, UserMinus, UserCheck, Trash2, Star } from 'lucide-react';
+import AdminOperationsMap from '../components/admin/AdminOperationsMap';
+import { ProofReviewDialog, ConfirmActionDialog } from '../components/admin/AdminDialogs';
+import {
+  LifeBuoy,
+  LayoutDashboard,
+  Users,
+  Map as MapIcon,
+  ShieldAlert,
+  Truck,
+  BarChart3,
+  Settings,
+  Search,
+  Bell,
+  Calendar,
+  ExternalLink,
+  LogOut,
+  ShieldCheck,
+  Lock,
+  ArrowRight,
+  RefreshCw,
+  Check,
+  CheckCheck,
+  Clock,
+  Star,
+  UserCheck,
+  UserMinus,
+  X,
+  Trash2,
+  AlertCircle,
+  HeartHandshake,
+  Menu
+} from 'lucide-react';
 
-const userIcon = new L.Icon({
-  iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-red.png',
-  shadowUrl: markerShadow,
-  iconSize: [25, 41],
-  iconAnchor: [12, 41],
-  popupAnchor: [1, -34]
-});
+const CATEGORY_ORDER = ['medical', 'fire', 'flood', 'earthquake', 'accident', 'other'];
+const SEVERITY_ORDER = ['critical', 'high', 'medium', 'low'];
+const ACTIVE_MISSION_STATUSES = ['assigned', 'accepted', 'reached', 'in_progress'];
 
-const volunteerIcon = new L.Icon({
-  iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-green.png',
-  shadowUrl: markerShadow,
-  iconSize: [25, 41],
-  iconAnchor: [12, 41],
-  popupAnchor: [1, -34]
-});
+const getInitials = (name = 'Admin') =>
+  name
+    .split(' ')
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() || '')
+    .join('') || 'AD';
+
+const getSeverityBadge = (severity) => {
+  switch (severity) {
+    case 'critical':
+      return 'bg-red-50 text-red-700 border-red-200';
+    case 'high':
+      return 'bg-orange-50 text-orange-700 border-orange-200';
+    case 'medium':
+      return 'bg-amber-50 text-amber-700 border-amber-200';
+    case 'low':
+    default:
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  }
+};
+
+const getStatusBadge = (status) => {
+  switch (status) {
+    case 'confirmed':
+      return 'bg-emerald-50 text-emerald-800 border-emerald-200 font-bold';
+    case 'completed':
+      return 'bg-teal-50 text-teal-700 border-teal-200';
+    case 'pending':
+      return 'bg-amber-50 text-amber-700 border-amber-200';
+    case 'cancelled':
+    case 'rejected':
+      return 'bg-slate-100 text-slate-600 border-slate-200';
+    default:
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+  }
+};
+
+const getNotifIconColor = (type) => {
+  switch (type) {
+    case 'new_request':
+      return 'text-red-600 bg-red-50';
+    case 'volunteer_assigned':
+    case 'volunteer_accepted':
+      return 'text-emerald-700 bg-emerald-50';
+    case 'rescue_completed':
+      return 'text-teal-700 bg-teal-50';
+    case 'user_cancelled':
+      return 'text-amber-600 bg-amber-50';
+    default:
+      return 'text-slate-500 bg-slate-100';
+  }
+};
 
 const AdminDashboard = () => {
-  const { socket } = useSocket();
+  const { user, logout } = useAuth();
+  const { socket, notifications, unreadCount, markAsRead, markAllAsRead } = useSocket();
 
-  const [activeTab, setActiveTab] = useState('live_map'); // 'live_map', 'volunteers', 'incidents', 'analytics'
+  const [activeTab, setActiveTab] = useState('dashboard');
   const [analytics, setAnalytics] = useState(null);
   const [volunteers, setVolunteers] = useState([]);
+  const [citizens, setCitizens] = useState([]);
   const [incidents, setIncidents] = useState([]);
   const [loading, setLoading] = useState(false);
-  const [volunteerLocations, setVolunteerLocations] = useState({}); // { volunteerId: [lat, lng] }
+  const [volunteerLocations, setVolunteerLocations] = useState({});
   const [highlightedIncidentId, setHighlightedIncidentId] = useState(null);
   const [selectedIncidentForReview, setSelectedIncidentForReview] = useState(null);
+  const [confirmAction, setConfirmAction] = useState(null);
+  const [feedback, setFeedback] = useState(null);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [userRoleFilter, setUserRoleFilter] = useState('all'); // 'all' | 'volunteer' | 'pending' | 'user'
+  const [incidentStatusFilter, setIncidentStatusFilter] = useState('all');
+  const [showNotifications, setShowNotifications] = useState(false);
+  const [socketConnected, setSocketConnected] = useState(Boolean(socket?.connected));
+
+  const mobileDrawerRef = useRef(null);
+  const notifRef = useRef(null);
+
+  const todayFormatted = useMemo(
+    () =>
+      new Date().toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric'
+      }),
+    []
+  );
+
+  const showBanner = (type, message) => {
+    setFeedback({ type, message });
+  };
 
   useEffect(() => {
-    const handleNotificationClick = (e) => {
-      const notif = e.detail;
-      if (notif && notif.referenceId) {
-        const incidentId = typeof notif.referenceId === 'object' ? notif.referenceId._id : notif.referenceId;
-        
-        // Go to incidents tab
-        setActiveTab('incidents');
-        setHighlightedIncidentId(incidentId);
+    if (!feedback) return;
+    const timer = setTimeout(() => setFeedback(null), 5000);
+    return () => clearTimeout(timer);
+  }, [feedback]);
 
-        // Scroll the element into view once the tab is rendered
-        setTimeout(() => {
-          const rowElement = document.getElementById(`incident-row-${incidentId}`);
-          if (rowElement) {
-            rowElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
-          }
-        }, 100);
-
-        // Remove the highlight pulse animation after 4 seconds
-        setTimeout(() => {
-          setHighlightedIncidentId(null);
-        }, 4000);
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (notifRef.current && !notifRef.current.contains(e.target)) {
+        setShowNotifications(false);
       }
     };
-
-    window.addEventListener('notification-click', handleNotificationClick);
-    return () => {
-      window.removeEventListener('notification-click', handleNotificationClick);
-    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
   }, []);
+
+  const focusIncidentInQueue = (incidentId) => {
+    setActiveTab('incidents');
+    setIncidentStatusFilter('all');
+    setHighlightedIncidentId(incidentId);
+
+    setTimeout(() => {
+      const rowElement = document.getElementById(`incident-row-${incidentId}`);
+      if (rowElement) {
+        rowElement.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 120);
+
+    setTimeout(() => {
+      setHighlightedIncidentId(null);
+    }, 4000);
+  };
 
   const fetchData = async () => {
     setLoading(true);
     try {
-      // 1. Fetch Analytics
-      const analRes = await api.get('/admin/analytics');
+      const [analRes, volRes, userRes, incRes] = await Promise.all([
+        api.get('/admin/analytics'),
+        api.get('/admin/users?role=volunteer'),
+        api.get('/admin/users?role=user'),
+        api.get('/emergencies')
+      ]);
+
       if (analRes.data.status === 'success') {
         setAnalytics(analRes.data.data);
       }
 
-      // 2. Fetch Users (Filter: Volunteers)
-      const volRes = await api.get('/admin/users?role=volunteer');
       if (volRes.data.status === 'success') {
         const volList = volRes.data.data.users;
         setVolunteers(volList);
 
-        // Map live locations from user records
         const locations = {};
-        volList.forEach(vol => {
-          if (vol.location && vol.location.coordinates) {
-            const coords = vol.location.coordinates;
-            // Only map if not default [0,0]
-            if (coords[0] !== 0 || coords[1] !== 0) {
-              locations[vol._id] = [coords[1], coords[0]];
-            }
+        volList.forEach((vol) => {
+          const coords = vol.location?.coordinates;
+          if (coords && (coords[0] !== 0 || coords[1] !== 0)) {
+            locations[vol._id] = [coords[1], coords[0]];
           }
         });
         setVolunteerLocations(locations);
       }
 
-      // 3. Fetch Incidents
-      const incRes = await api.get('/emergencies');
+      if (userRes.data.status === 'success') {
+        setCitizens(userRes.data.data.users);
+      }
+
       if (incRes.data.status === 'success') {
         setIncidents(incRes.data.data.requests);
       }
     } catch (error) {
       console.error('Failed to load admin dashboard data:', error.message);
+      showBanner('error', error.response?.data?.message || 'Failed to sync dashboard data.');
     } finally {
       setLoading(false);
     }
@@ -112,659 +215,1519 @@ const AdminDashboard = () => {
   }, []);
 
   useEffect(() => {
-    if (!socket) return;
+    if (!socket) {
+      setSocketConnected(false);
+      return;
+    }
 
-    // Listen for live volunteer location streams
-    socket.on('volunteer-location-updated', (data) => {
-      setVolunteerLocations(prev => ({
+    setSocketConnected(Boolean(socket.connected));
+
+    const handleConnect = () => setSocketConnected(true);
+    const handleDisconnect = () => setSocketConnected(false);
+    const handleLocationUpdate = (data) => {
+      setVolunteerLocations((prev) => ({
         ...prev,
-        [data.volunteerId]: [data.coordinates[1], data.coordinates[0]] // [lat, lng]
+        [data.volunteerId]: [data.coordinates[1], data.coordinates[0]]
       }));
-    });
+    };
 
-    // Refresh dashboard feeds on status updates
-    socket.on('notification', () => {
+    const handleNotification = () => {
       fetchData();
-    });
+    };
+
+    socket.on('connect', handleConnect);
+    socket.on('disconnect', handleDisconnect);
+    socket.on('volunteer-location-updated', handleLocationUpdate);
+    socket.on('notification', handleNotification);
 
     return () => {
-      socket.off('volunteer-location-updated');
-      socket.off('notification');
+      socket.off('connect', handleConnect);
+      socket.off('disconnect', handleDisconnect);
+      socket.off('volunteer-location-updated', handleLocationUpdate);
+      socket.off('notification', handleNotification);
     };
   }, [socket]);
 
-  // Approve / Suspend Volunteer status update
-  const handleUpdateVolunteer = async (id, action) => {
+  const handleUpdateUserStatus = async (id, action) => {
     try {
       const res = await api.patch(`/admin/users/${id}/status`, { action });
       if (res.data.status === 'success') {
+        showBanner('success', `User status updated (${action}).`);
         fetchData();
       }
     } catch (error) {
-      alert(error.response?.data?.message || 'Failed to update volunteer status');
+      showBanner('error', error.response?.data?.message || 'Failed to update user status');
     }
   };
 
-  // Delete User (Volunteer)
-  const handleDeleteUser = async (id, name) => {
-    if (!window.confirm(`Are you sure you want to permanently delete/remove volunteer ${name}? This action cannot be undone.`)) {
-      return;
-    }
-    try {
-      const res = await api.delete(`/admin/users/${id}`);
-      if (res.data.status === 'success') {
-        fetchData();
+  const requestDeleteUser = (targetUser) => {
+    setConfirmAction({
+      title: `Remove ${targetUser.role === 'volunteer' ? 'Volunteer' : 'User'}?`,
+      description: `Are you sure you want to permanently remove ${targetUser.name} (${targetUser.email})? This action cannot be undone.`,
+      confirmLabel: 'Remove Account',
+      execute: async () => {
+        try {
+          const res = await api.delete(`/admin/users/${targetUser._id}`);
+          if (res.data.status === 'success') {
+            showBanner('success', `${targetUser.name} removed.`);
+            fetchData();
+          }
+        } catch (error) {
+          showBanner('error', error.response?.data?.message || 'Failed to delete user');
+        }
       }
-    } catch (error) {
-      alert(error.response?.data?.message || 'Failed to delete volunteer');
-    }
+    });
   };
 
-  // Assign Volunteer to incident
   const handleAssignVolunteer = async (incidentId, volunteerId) => {
     try {
       const res = await api.patch(`/emergencies/${incidentId}/assign`, { volunteerId });
       if (res.data.status === 'success') {
+        showBanner('success', volunteerId ? 'Volunteer assigned to emergency.' : 'Volunteer unassigned.');
         fetchData();
       }
     } catch (error) {
-      alert(error.response?.data?.message || 'Failed to assign volunteer');
+      showBanner('error', error.response?.data?.message || 'Failed to assign volunteer');
     }
   };
 
-  // Reject Incident request (Admin only)
-  const handleRejectIncident = async (id, title) => {
-    if (!window.confirm(`Are you sure you want to reject the emergency request "${title}"?`)) {
-      return;
-    }
-    try {
-      const res = await api.patch(`/emergencies/${id}/reject`);
-      if (res.data.status === 'success') {
-        fetchData();
+  const requestRejectIncident = (incident) => {
+    setConfirmAction({
+      title: 'Reject Emergency Request?',
+      description: `Are you sure you want to reject "${incident.title}"? The reporter will be notified.`,
+      confirmLabel: 'Reject Request',
+      execute: async () => {
+        try {
+          const res = await api.patch(`/emergencies/${incident._id}/reject`);
+          if (res.data.status === 'success') {
+            showBanner('success', `Rejected "${incident.title}".`);
+            fetchData();
+          }
+        } catch (error) {
+          showBanner('error', error.response?.data?.message || 'Failed to reject emergency request');
+        }
       }
-    } catch (error) {
-      alert(error.response?.data?.message || 'Failed to reject emergency request');
-    }
+    });
   };
 
-  // Confirm Incident resolution (Admin only)
   const handleConfirmResolution = async (id) => {
     try {
       const res = await api.patch(`/emergencies/${id}/confirm`);
       if (res.data.status === 'success') {
         setSelectedIncidentForReview(null);
+        showBanner('success', 'Rescue resolution confirmed.');
         fetchData();
       }
     } catch (error) {
-      alert(error.response?.data?.message || 'Failed to confirm emergency resolution');
+      showBanner('error', error.response?.data?.message || 'Failed to confirm emergency resolution');
     }
   };
 
-  const getSeverityBadge = (severity) => {
-    switch (severity) {
-      case 'critical': return 'bg-red-50 text-red-650 border border-red-150';
-      case 'high': return 'bg-orange-50 text-orange-650 border border-orange-150';
-      case 'medium': return 'bg-yellow-50 text-yellow-650 border border-yellow-150';
-      case 'low':
-      default: return 'bg-green-50 text-primary border border-green-150';
+  const handleNotifClick = (notif) => {
+    if (!notif.read) {
+      markAsRead(notif._id);
+    }
+    setShowNotifications(false);
+    if (notif?.referenceId) {
+      const incidentId =
+        typeof notif.referenceId === 'object' ? notif.referenceId._id : notif.referenceId;
+      focusIncidentInQueue(incidentId);
     }
   };
 
-  const getStatusBadge = (status) => {
-    switch (status) {
-      case 'completed': return 'text-emerald-600 bg-emerald-50 border border-emerald-250';
-      case 'confirmed': return 'text-primary bg-green-55/90 border border-green-250 font-black';
-      case 'cancelled': return 'text-slate-500 bg-slate-50 border border-slate-200';
-      case 'pending': return 'text-yellow-600 bg-yellow-50 border border-yellow-250';
-      default: return 'text-primary bg-green-50 border border-green-250';
+  // Derived operational metrics
+  const approvedVolunteers = useMemo(
+    () => volunteers.filter((v) => v.isApproved && v.status === 'active'),
+    [volunteers]
+  );
+  const pendingVolunteersCount = useMemo(
+    () => volunteers.filter((v) => !v.isApproved).length,
+    [volunteers]
+  );
+  const onlineVolunteersCount = useMemo(
+    () => volunteers.filter((v) => v.isOnline).length,
+    [volunteers]
+  );
+  const pendingRequestsCount = useMemo(
+    () => incidents.filter((i) => i.status === 'pending').length,
+    [incidents]
+  );
+  const activeRescuesCount = useMemo(
+    () => incidents.filter((i) => ACTIVE_MISSION_STATUSES.includes(i.status)).length,
+    [incidents]
+  );
+  const awaitingReviewCount = useMemo(
+    () => incidents.filter((i) => i.status === 'completed').length,
+    [incidents]
+  );
+  const confirmedCount = useMemo(
+    () => incidents.filter((i) => i.status === 'confirmed').length,
+    [incidents]
+  );
+
+  const totalAccountsCount = useMemo(() => {
+    if (analytics?.stats) {
+      return (analytics.stats.totalUsers || 0) + (analytics.stats.totalVolunteers || 0);
+    }
+    return citizens.length + volunteers.length;
+  }, [analytics, citizens.length, volunteers.length]);
+
+  const normalizedQuery = searchQuery.trim().toLowerCase();
+
+  const filteredIncidents = useMemo(() => {
+    return incidents.filter((inc) => {
+      const matchesStatus =
+        incidentStatusFilter === 'all'
+          ? true
+          : incidentStatusFilter === 'active'
+            ? ACTIVE_MISSION_STATUSES.includes(inc.status)
+            : inc.status === incidentStatusFilter;
+
+      if (!matchesStatus) return false;
+      if (!normalizedQuery) return true;
+
+      return (
+        inc.title?.toLowerCase().includes(normalizedQuery) ||
+        inc.category?.toLowerCase().includes(normalizedQuery) ||
+        inc.severity?.toLowerCase().includes(normalizedQuery) ||
+        inc.createdBy?.name?.toLowerCase().includes(normalizedQuery) ||
+        inc.assignedVolunteer?.name?.toLowerCase().includes(normalizedQuery)
+      );
+    });
+  }, [incidents, incidentStatusFilter, normalizedQuery]);
+
+  const missionIncidents = useMemo(() => {
+    return incidents.filter((inc) => {
+      const isMission = [...ACTIVE_MISSION_STATUSES, 'completed', 'confirmed'].includes(inc.status);
+      if (!isMission) return false;
+      if (!normalizedQuery) return true;
+      return (
+        inc.title?.toLowerCase().includes(normalizedQuery) ||
+        inc.assignedVolunteer?.name?.toLowerCase().includes(normalizedQuery) ||
+        inc.createdBy?.name?.toLowerCase().includes(normalizedQuery)
+      );
+    });
+  }, [incidents, normalizedQuery]);
+
+  const combinedUsers = useMemo(() => {
+    const base =
+      userRoleFilter === 'volunteer'
+        ? volunteers
+        : userRoleFilter === 'pending'
+          ? volunteers.filter((v) => !v.isApproved)
+          : userRoleFilter === 'user'
+            ? citizens
+            : [...volunteers, ...citizens];
+
+    if (!normalizedQuery) return base;
+    return base.filter(
+      (u) =>
+        u.name?.toLowerCase().includes(normalizedQuery) ||
+        u.email?.toLowerCase().includes(normalizedQuery) ||
+        u.mobile?.toLowerCase().includes(normalizedQuery)
+    );
+  }, [volunteers, citizens, userRoleFilter, normalizedQuery]);
+
+  const priorityQueuePreview = useMemo(
+    () =>
+      incidents
+        .filter((i) => ['pending', 'completed', ...ACTIVE_MISSION_STATUSES].includes(i.status))
+        .slice(0, 3),
+    [incidents]
+  );
+
+  const navSections = [
+    {
+      label: 'COMMAND',
+      items: [
+        { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+        {
+          id: 'users',
+          label: 'Users & Responders',
+          icon: Users,
+          badge: pendingVolunteersCount > 0 ? pendingVolunteersCount : null
+        },
+        { id: 'live_map', label: 'Live Operations Map', icon: MapIcon }
+      ]
+    },
+    {
+      label: 'OPERATIONS',
+      items: [
+        {
+          id: 'incidents',
+          label: 'Emergency Requests',
+          icon: ShieldAlert,
+          badge: pendingRequestsCount > 0 ? pendingRequestsCount : null
+        },
+        {
+          id: 'missions',
+          label: 'Rescue Missions',
+          icon: Truck,
+          badge: awaitingReviewCount > 0 ? awaitingReviewCount : null
+        }
+      ]
+    },
+    {
+      label: 'INTELLIGENCE & SYSTEM',
+      items: [
+        { id: 'analytics', label: 'Analytics & Audit', icon: BarChart3 },
+        { id: 'settings', label: 'System Settings', icon: Settings }
+      ]
+    }
+  ];
+
+  const selectTab = (tabId) => {
+    setActiveTab(tabId);
+    if (mobileDrawerRef.current?.open) {
+      mobileDrawerRef.current.close();
     }
   };
 
-  return (
-    <div className="min-h-screen bg-slate-50 text-slate-800 flex flex-col font-sans">
-      <Navbar />
-
-      {/* Admin Tab Header */}
-      <div className="bg-white border-b border-slate-200 px-6 py-3">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex space-x-2 text-xs font-semibold">
-            {[
-              { id: 'live_map', label: 'Live Operations Map', icon: Map },
-              { id: 'incidents', label: 'Incidents Queue', icon: ShieldAlert },
-              { id: 'volunteers', label: 'Volunteer Roster', icon: LifeBuoy },
-              { id: 'analytics', label: 'System Analytics', icon: BarChart3 }
-            ].map((tab) => {
-              const Icon = tab.icon;
-              return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={`flex items-center space-x-1.5 px-4 py-2 rounded-xl transition ${
-                    activeTab === tab.id
-                      ? 'bg-primary text-white shadow-sm'
-                      : 'text-slate-500 hover:text-slate-850 hover:bg-slate-100/50'
-                  }`}
-                >
-                  <Icon size={14} />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
+  const renderSidebarContent = (isMobile = false) => (
+    <div className="flex h-full flex-col justify-between bg-white">
+      <div>
+        <div className="border-b border-slate-100 px-5 py-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-700 text-white shadow-xs">
+                <LifeBuoy size={20} strokeWidth={2.3} />
+              </div>
+              <div>
+                <p className="text-sm font-extrabold tracking-tight text-slate-900">The Saviour</p>
+                <p className="text-[11px] text-slate-500">Together for a safer tomorrow</p>
+              </div>
+            </div>
+            {isMobile && (
+              <button
+                type="button"
+                autoFocus
+                onClick={() => mobileDrawerRef.current?.close()}
+                aria-label="Close navigation menu"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <X size={18} />
+              </button>
+            )}
           </div>
 
-          <button
-            onClick={fetchData}
-            disabled={loading}
-            className="p-2 bg-slate-50 border border-slate-200 hover:border-slate-350 rounded-xl transition"
-          >
-            <RefreshCw size={16} className={`text-slate-500 ${loading ? 'animate-spin' : ''}`} />
-          </button>
+          <div className="mt-3.5 inline-flex w-full items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-1.5 text-[11px] font-semibold text-emerald-800">
+            <ShieldCheck size={14} className="shrink-0 text-emerald-700" />
+            <span>Admin Command Console</span>
+          </div>
+        </div>
+
+        <nav aria-label="Admin navigation" className="space-y-5 px-3 py-5">
+          {navSections.map((section) => (
+            <div key={section.label}>
+              <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                {section.label}
+              </p>
+              <ul className="space-y-1">
+                {section.items.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = activeTab === item.id;
+                  return (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onClick={() => selectTab(item.id)}
+                        aria-current={isActive ? 'page' : undefined}
+                        className={`flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-xs font-semibold transition ${
+                          isActive
+                            ? 'bg-emerald-700 text-white shadow-xs'
+                            : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Icon size={16} />
+                          <span>{item.label}</span>
+                        </span>
+                        {item.badge !== null && item.badge !== undefined && (
+                          <span
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              isActive
+                                ? 'bg-white/20 text-white'
+                                : 'bg-amber-100 text-amber-800'
+                            }`}
+                          >
+                            {item.badge}
+                          </span>
+                        )}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ))}
+        </nav>
+      </div>
+
+      <div className="border-t border-slate-100 p-4 space-y-3">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="font-medium text-slate-500">RBAC &amp; JWT Security</span>
+          <span className="inline-flex items-center gap-1 font-semibold text-emerald-700">
+            <Lock size={11} /> Active
+          </span>
+        </div>
+
+        <button
+          type="button"
+          onClick={logout}
+          className="flex w-full items-center justify-center gap-2 rounded-xl border border-red-200 bg-white px-3 py-2 text-xs font-semibold text-red-600 transition hover:bg-red-50"
+        >
+          <LogOut size={14} />
+          <span>Sign Out Console</span>
+        </button>
+      </div>
+    </div>
+  );
+
+  const renderUserTable = () => (
+    <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-base font-bold text-slate-900">Users &amp; Volunteer Responders</h2>
+          <p className="text-xs text-slate-500">
+            Approve incoming first responders, monitor live online duty status, and manage accounts
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-1.5">
+          {[
+            { id: 'all', label: `All (${volunteers.length + citizens.length})` },
+            { id: 'volunteer', label: `Volunteers (${volunteers.length})` },
+            { id: 'pending', label: `Pending (${pendingVolunteersCount})` },
+            { id: 'user', label: `Citizens (${citizens.length})` }
+          ].map((pill) => (
+            <button
+              key={pill.id}
+              type="button"
+              onClick={() => setUserRoleFilter(pill.id)}
+              className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                userRoleFilter === pill.id
+                  ? 'bg-emerald-700 text-white'
+                  : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+              }`}
+            >
+              {pill.label}
+            </button>
+          ))}
         </div>
       </div>
 
-      <main className="flex-1 max-w-7xl mx-auto w-full p-6">
-        
-        {/* Analytics Top Cards */}
-        {analytics && (
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
-            <div className="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-slate-400 text-xs font-bold uppercase tracking-wider">Users Registered</p>
-                <h3 className="text-3xl font-extrabold text-slate-800 mt-1">{analytics.stats.totalUsers}</h3>
-              </div>
-              <div className="p-3 bg-green-55/10 border border-green-200/20 text-primary rounded-2xl">
-                <Users size={22} />
-              </div>
-            </div>
-
-            <div className="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-slate-400 text-xs font-bold uppercase tracking-wider">Total Volunteers</p>
-                <h3 className="text-3xl font-extrabold text-slate-800 mt-1">{analytics.stats.totalVolunteers}</h3>
-              </div>
-              <div className="p-3 bg-green-55/10 border border-green-200/20 text-primary rounded-2xl">
-                <LifeBuoy size={22} />
-              </div>
-            </div>
-
-            <div className="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-slate-400 text-xs font-bold uppercase tracking-wider">Disaster Alerts</p>
-                <h3 className="text-3xl font-extrabold text-slate-800 mt-1">{analytics.stats.totalRequests}</h3>
-              </div>
-              <div className="p-3 bg-red-50 border border-red-200 text-red-500 rounded-2xl">
-                <ShieldAlert size={22} />
-              </div>
-            </div>
-
-            <div className="bg-white border border-slate-200 p-5 rounded-3xl shadow-sm flex items-center justify-between">
-              <div>
-                <p className="text-slate-400 text-xs font-bold uppercase tracking-wider">Active Rescues</p>
-                <h3 className="text-3xl font-extrabold text-slate-800 mt-1">
-                  {incidents.filter(i => ['accepted', 'reached', 'in_progress'].includes(i.status)).length}
-                </h3>
-              </div>
-              <div className="p-3 bg-green-55/10 border border-green-200/20 text-primary rounded-2xl">
-                <RefreshCw size={22} className="animate-spin-slow text-primary" />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Tab Content 1: Live Operations Map */}
-        {activeTab === 'live_map' && (
-          <div className="bg-white border border-slate-200 rounded-3xl p-4 shadow-sm flex flex-col h-[550px] overflow-hidden">
-            <div className="flex justify-between items-center mb-4 px-2">
-              <h2 className="text-sm font-bold text-slate-800 uppercase tracking-wider">Active Disaster Mapping Grid</h2>
-              <div className="flex space-x-4 text-[10px] uppercase font-bold tracking-wider text-slate-400">
-                <span className="flex items-center"><span className="h-2 w-2 rounded-full bg-red-500 mr-1.5"></span> Incident</span>
-                <span className="flex items-center"><span className="h-2 w-2 rounded-full bg-emerald-500 mr-1.5"></span> Responder</span>
-              </div>
-            </div>
-
-            <div className="flex-1 rounded-2xl overflow-hidden relative border border-slate-100 shadow-inner">
-              <MapContainer
-                center={[13.0827, 80.2707]} // Chennai default
-                zoom={12}
-                scrollWheelZoom={true}
-              >
-                <TileLayer
-                  attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                  url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                />
-
-                {/* Render Incidents */}
-                {incidents.map(inc => {
-                  const coords = inc.location.coordinates;
-                  return (
-                    <Marker key={inc._id} position={[coords[1], coords[0]]} icon={userIcon}>
-                      <Popup>
-                        <div className="text-slate-950 text-xs">
-                          <p className="font-bold border-b pb-1 mb-1">{inc.title}</p>
-                          <p><strong>Category:</strong> <span className="capitalize">{inc.category}</span></p>
-                          <p><strong>Severity:</strong> <span className="capitalize">{inc.severity}</span></p>
-                          <p><strong>Status:</strong> <span className="capitalize">{inc.status.replace('_', ' ')}</span></p>
-                          {inc.assignedVolunteer && <p className="text-emerald-600 font-semibold"><strong>Assigned:</strong> {inc.assignedVolunteer.name}</p>}
-                        </div>
-                      </Popup>
-                    </Marker>
-                  );
-                })}
-
-                {/* Render Volunteers */}
-                {volunteers.map(vol => {
-                  const loc = volunteerLocations[vol._id];
-                  if (!loc) return null;
-                  return (
-                    <Marker key={vol._id} position={loc} icon={volunteerIcon}>
-                      <Popup>
-                        <div className="text-slate-950 text-xs">
-                          <p className="font-bold border-b pb-1 mb-1">{vol.name}</p>
-                          <p><strong>Status:</strong> {vol.isOnline ? 'Online - Active Duty' : 'Offline'}</p>
-                          <p><strong>Mobile:</strong> {vol.mobile}</p>
-                        </div>
-                      </Popup>
-                    </Marker>
-                  );
-                })}
-
-                {/* Render navigation lines for active rescues */}
-                {incidents.map(inc => {
-                  const incidentCoords = inc.location.coordinates;
-                  if (inc.assignedVolunteer && volunteerLocations[inc.assignedVolunteer._id]) {
-                    const volLoc = volunteerLocations[inc.assignedVolunteer._id];
-                    return (
-                      <Polyline 
-                        key={`route-${inc._id}`} 
-                        positions={[volLoc, [incidentCoords[1], incidentCoords[0]]]} 
-                        color="#16a34a" 
-                        dashArray="5, 10" 
-                      />
-                    );
-                  }
-                  return null;
-                })}
-              </MapContainer>
-            </div>
-          </div>
-        )}
-
-        {/* Tab Content 2: Incidents Queue */}
-        {activeTab === 'incidents' && (
-          <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
-            <h2 className="text-sm font-bold text-slate-800 uppercase tracking-wider mb-4">Emergency Dispatch Queue</h2>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider bg-slate-50">
-                    <th className="p-3">Title / Severity</th>
-                    <th className="p-3">User</th>
-                    <th className="p-3">Incident Coords</th>
-                    <th className="p-3">Status</th>
-                    <th className="p-3">Assign Responder</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {incidents.length === 0 ? (
-                    <tr>
-                      <td colSpan="5" className="p-8 text-center text-slate-400">No emergency requests registered yet</td>
-                    </tr>
-                  ) : (
-                    incidents.map(inc => (
-                      <tr 
-                        key={inc._id} 
-                        id={`incident-row-${inc._id}`}
-                        className={`hover:bg-slate-50/50 transition-all duration-500 ${
-                          highlightedIncidentId === inc._id 
-                            ? 'bg-amber-50 border-y-2 border-amber-300 ring-2 ring-amber-400 ring-opacity-30' 
-                            : ''
-                        }`}
-                      >
-                        <td className="p-3">
-                          <div className="font-bold text-slate-800">{inc.title}</div>
-                          <div className="flex space-x-1.5 mt-1">
-                            <span className={`px-2 py-0.5 rounded text-[9px] font-extrabold uppercase border ${getSeverityBadge(inc.severity)}`}>
-                              {inc.severity}
-                            </span>
-                            <span className="text-slate-550 capitalize">{inc.category}</span>
-                          </div>
-                        </td>
-                        <td className="p-3">
-                          <div className="font-semibold text-slate-700">{inc.createdBy?.name || 'Anonymous Guest'}</div>
-                          <div className="text-slate-500 mt-0.5">{inc.emergencyContact}</div>
-                        </td>
-                        <td className="p-3 font-mono text-slate-500">
-                          {inc.location.coordinates[1].toFixed(4)}, {inc.location.coordinates[0].toFixed(4)}
-                        </td>
-                        <td className="p-3">
-                          <span className={`px-2.5 py-1 rounded text-[9px] font-bold border uppercase ${getStatusBadge(inc.status)}`}>
-                            {inc.status.replace('_', ' ')}
-                          </span>
-                        </td>
-                        <td className="p-3">
-                          {inc.status === 'completed' ? (
-                            <button
-                              onClick={() => setSelectedIncidentForReview(inc)}
-                              className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 border border-amber-250 text-amber-700 font-extrabold text-[10px] rounded-xl uppercase transition shadow-sm"
-                            >
-                              Review Proof
-                            </button>
-                          ) : ['confirmed', 'cancelled', 'rejected'].includes(inc.status) ? (
-                            <div className="text-slate-400 text-xs italic font-semibold capitalize">{inc.status.replace('_', ' ')}</div>
-                          ) : (
-                            <div className="flex items-center space-x-2">
-                              <select
-                                value={inc.assignedVolunteer?._id || ''}
-                                onChange={(e) => handleAssignVolunteer(inc._id, e.target.value)}
-                                className="bg-slate-50 border border-slate-200 text-slate-800 text-xs rounded-xl px-2.5 py-1.5 focus:outline-none focus:border-primary focus:bg-white"
-                              >
-                                <option value="">-- Select Volunteer --</option>
-                                {volunteers
-                                  .filter(v => v.isApproved && v.status === 'active')
-                                  .map(v => (
-                                    <option key={v._id} value={v._id}>
-                                      {v.name} ({v.isOnline ? 'Online' : 'Offline'})
-                                    </option>
-                                  ))}
-                              </select>
-                              {inc.assignedVolunteer && (
-                                <button
-                                  onClick={() => handleAssignVolunteer(inc._id, '')}
-                                  className="p-1.5 bg-red-50 hover:bg-red-100 border border-red-200 text-red-650 rounded-xl transition"
-                                  title="Unassign volunteer"
-                                >
-                                  <UserMinus size={14} />
-                                </button>
-                              )}
-                              <button
-                                onClick={() => handleRejectIncident(inc._id, inc.title)}
-                                className="p-1.5 bg-red-50 hover:bg-red-100 border border-red-200 text-red-650 rounded-xl transition"
-                                title="Reject Incident Request"
-                              >
-                                <X size={14} />
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* Tab Content 3: Volunteer Roster */}
-        {activeTab === 'volunteers' && (
-          <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-sm">
-            <h2 className="text-sm font-bold text-slate-800 uppercase tracking-wider mb-4">First Responder Approvals & Controls</h2>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs border-collapse">
-                <thead>
-                  <tr className="border-b border-slate-100 text-slate-400 font-bold uppercase tracking-wider bg-slate-50">
-                    <th className="p-3">Name</th>
-                    <th className="p-3">Email Address</th>
-                    <th className="p-3">Mobile Contact</th>
-                    <th className="p-3">Onboard status</th>
-                    <th className="p-3">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {volunteers.length === 0 ? (
-                    <tr>
-                      <td colSpan="5" className="p-8 text-center text-slate-400">No volunteers registered yet</td>
-                    </tr>
-                  ) : (
-                    volunteers.map(vol => (
-                      <tr key={vol._id} className="hover:bg-slate-50/50">
-                        <td className="p-3">
-                          <div className="font-bold text-slate-800 flex items-center space-x-1.5">
-                            <span>{vol.name}</span>
-                            {vol.averageRating && (
-                              <span className="flex items-center text-amber-500 font-extrabold text-[10px] bg-amber-50 px-1.5 py-0.5 rounded border border-amber-200">
-                                <Star size={10} className="fill-current mr-0.5" />
-                                <span>{vol.averageRating}</span>
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-center space-x-1.5 mt-1 text-[10px] font-bold uppercase">
-                            <span className={`inline-block h-1.5 w-1.5 rounded-full ${vol.isOnline ? 'bg-primary' : 'bg-slate-405'}`}></span>
-                            <span className={vol.isOnline ? 'text-primary-dark font-extrabold' : 'text-slate-400'}>
-                              {vol.isOnline ? 'Online' : 'Offline'}
-                            </span>
-                          </div>
-                        </td>
-                        <td className="p-3 text-slate-600">{vol.email}</td>
-                        <td className="p-3 font-mono text-slate-500">{vol.mobile}</td>
-                        <td className="p-3">
-                          <div className="flex items-center space-x-2">
-                            <span className={`px-2 py-0.5 rounded text-[9px] font-bold border ${
-                              vol.isApproved ? 'bg-green-50 text-primary-dark border-green-200' : 'bg-yellow-50 text-yellow-600 border-yellow-200 animate-pulse'
-                            }`}>
-                              {vol.isApproved ? 'Approved' : 'Pending Verification'}
-                            </span>
-                            {vol.status === 'suspended' && (
-                              <span className="px-2 py-0.5 rounded text-[9px] font-bold bg-red-50 text-red-600 border border-red-200">
-                                Suspended
-                              </span>
-                            )}
-                          </div>
-                        </td>
-                        <td className="p-3">
-                          <div className="flex items-center space-x-2">
-                            {!vol.isApproved ? (
-                              <>
-                                <button
-                                  onClick={() => handleUpdateVolunteer(vol._id, 'approve')}
-                                  className="flex items-center space-x-1 px-3 py-1.5 bg-primary hover:bg-primary-light text-white font-bold rounded-xl transition text-[10px] uppercase shadow-sm"
-                                >
-                                  <UserCheck size={12} />
-                                  <span>Approve</span>
-                                </button>
-                                <button
-                                  onClick={() => handleUpdateVolunteer(vol._id, 'reject')}
-                                  className="flex items-center space-x-1 px-3 py-1.5 bg-red-50 hover:bg-red-100 border border-red-200 text-red-600 font-bold rounded-xl transition text-[10px] uppercase"
-                                >
-                                  <X size={12} />
-                                  <span>Reject</span>
-                                </button>
-                              </>
-                            ) : (
-                              <>
-                                {vol.status === 'active' ? (
-                                  <button
-                                    onClick={() => handleUpdateVolunteer(vol._id, 'suspend')}
-                                    className="flex items-center space-x-1 px-3 py-1.5 bg-red-50 hover:bg-red-100 border border-red-200 text-red-650 font-bold rounded-xl transition text-[10px] uppercase"
-                                  >
-                                    <AlertIcon size={12} />
-                                    <span>Suspend</span>
-                                  </button>
-                                ) : (
-                                  <button
-                                    onClick={() => handleUpdateVolunteer(vol._id, 'activate')}
-                                    className="flex items-center space-x-1 px-3 py-1.5 bg-green-50 border border-green-200 text-primary-dark font-bold rounded-xl transition text-[10px] uppercase"
-                                  >
-                                    <Check size={12} />
-                                    <span>Reactivate</span>
-                                  </button>
-                                )}
-                              </>
-                            )}
-
-                            <button
-                              onClick={() => handleDeleteUser(vol._id, vol.name)}
-                              className="flex items-center space-x-1 px-3 py-1.5 bg-red-600 hover:bg-red-500 text-white font-bold rounded-xl transition text-[10px] uppercase shadow-sm"
-                              title="Delete Volunteer"
-                            >
-                              <Trash2 size={12} />
-                              <span>Remove</span>
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        )}
-
-        {/* Tab Content 4: System Analytics & Audit logs */}
-        {activeTab === 'analytics' && analytics && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            
-            {/* Audit Logs activities */}
-            <div className="bg-white border border-slate-200 p-6 rounded-3xl shadow-sm md:col-span-2">
-              <h2 className="text-sm font-bold text-slate-800 uppercase tracking-wider mb-4">Operations Audit Trails</h2>
-              
-              <div className="space-y-3.5 max-h-96 overflow-y-auto pr-1">
-                {analytics.recentActivities.length === 0 ? (
-                  <p className="text-slate-400 text-center py-8 text-xs">No audit logs logged yet</p>
-                ) : (
-                  analytics.recentActivities.map(log => (
-                    <div key={log._id} className="p-3 bg-slate-50 border border-slate-200 rounded-2xl text-xs space-y-1.5">
-                      <div className="flex justify-between items-start">
-                        <span className="font-bold text-primary font-mono">{log.action}</span>
-                        <span className="text-slate-500">{new Date(log.createdAt).toLocaleString()}</span>
-                      </div>
-                      <div className="text-slate-600">
-                        Executed by: <span className="font-semibold text-slate-800">{log.user?.name} ({log.user?.role})</span>
-                      </div>
-                      {log.details && Object.keys(log.details).length > 0 && (
-                        <div className="text-[10px] text-slate-500 font-mono bg-white p-1.5 rounded-lg border border-slate-100">
-                          {JSON.stringify(log.details)}
-                        </div>
+      <div tabIndex={0} role="region" aria-labelledby="users-table-caption" className="admin-table-wrapper">
+        <table className="admin-responsive-table w-full border-collapse text-left text-xs">
+          <caption id="users-table-caption" className="sr-only">
+            Registered citizens and volunteer responders directory
+          </caption>
+          <thead>
+            <tr className="border-b border-slate-100 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <th className="p-3">Account</th>
+              <th className="p-3">Role</th>
+              <th className="p-3">Contact</th>
+              <th className="p-3">Verification / Status</th>
+              <th className="p-3">Actions</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {combinedUsers.length === 0 ? (
+              <tr>
+                <td colSpan="5" className="p-8 text-center text-slate-400">
+                  No matching accounts found
+                </td>
+              </tr>
+            ) : (
+              combinedUsers.map((account) => (
+                <tr key={account._id} className="hover:bg-slate-50/70">
+                  <td data-label="Account" className="p-3">
+                    <div className="flex items-center gap-2 font-bold text-slate-900">
+                      <span>{account.name}</span>
+                      {account.averageRating && (
+                        <span className="inline-flex items-center gap-0.5 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[10px] font-bold text-amber-700">
+                          <Star size={10} className="fill-current" />
+                          {account.averageRating}
+                        </span>
                       )}
                     </div>
-                  ))
-                )}
-              </div>
-            </div>
+                    <div className="mt-1 flex items-center gap-1.5 text-[11px] text-slate-500">
+                      <span
+                        className={`inline-block h-1.5 w-1.5 rounded-full ${
+                          account.isOnline ? 'bg-emerald-600' : 'bg-slate-300'
+                        }`}
+                      />
+                      <span>{account.isOnline ? 'Online' : 'Offline'}</span>
+                    </div>
+                  </td>
+                  <td data-label="Role" className="p-3">
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                        account.role === 'volunteer'
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                      }`}
+                    >
+                      {account.role}
+                    </span>
+                  </td>
+                  <td data-label="Contact" className="p-3">
+                    <div className="text-slate-700">{account.email}</div>
+                    <div className="mt-0.5 font-mono text-[11px] text-slate-500">{account.mobile}</div>
+                  </td>
+                  <td data-label="Status" className="p-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {account.role === 'volunteer' && (
+                        <span
+                          className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                            account.isApproved
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-amber-200 bg-amber-50 text-amber-700'
+                          }`}
+                        >
+                          {account.isApproved ? 'Approved' : 'Pending Verification'}
+                        </span>
+                      )}
+                      {account.status === 'suspended' ? (
+                        <span className="rounded-full border border-red-200 bg-red-50 px-2.5 py-0.5 text-[10px] font-bold text-red-700">
+                          Suspended
+                        </span>
+                      ) : (
+                        account.role !== 'volunteer' && (
+                          <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
+                            Active
+                          </span>
+                        )
+                      )}
+                    </div>
+                  </td>
+                  <td data-label="Actions" className="p-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {account.role === 'volunteer' && !account.isApproved ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateUserStatus(account._id, 'approve')}
+                            className="inline-flex items-center gap-1 rounded-xl bg-emerald-700 px-2.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-emerald-800"
+                          >
+                            <UserCheck size={12} /> Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleUpdateUserStatus(account._id, 'reject')}
+                            className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-2.5 py-1.5 text-[11px] font-semibold text-red-700 transition hover:bg-red-100"
+                          >
+                            <X size={12} /> Reject
+                          </button>
+                        </>
+                      ) : account.status === 'active' ? (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateUserStatus(account._id, 'suspend')}
+                          className="inline-flex items-center gap-1 rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-semibold text-amber-800 transition hover:bg-amber-100"
+                        >
+                          <AlertCircle size={12} /> Suspend
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleUpdateUserStatus(account._id, 'activate')}
+                          className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 transition hover:bg-emerald-100"
+                        >
+                          <Check size={12} /> Reactivate
+                        </button>
+                      )}
 
-            {/* Severity ratio graph widget */}
-            <div className="bg-white border border-slate-200 p-6 rounded-3xl shadow-sm md:col-span-1 space-y-6">
-              <div>
-                <h2 className="text-sm font-bold text-slate-850 uppercase tracking-wider mb-3">Severity Breakdown</h2>
-                <div className="space-y-3 text-xs">
-                  {['critical', 'high', 'medium', 'low'].map(severity => {
-                    const count = analytics.severityBreakdown[severity] || 0;
-                    const total = analytics.stats.totalRequests || 1;
-                    const pct = ((count / total) * 100).toFixed(0);
+                      <button
+                        type="button"
+                        onClick={() => requestDeleteUser(account)}
+                        className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-red-600 transition hover:bg-red-50"
+                        title="Remove account"
+                      >
+                        <Trash2 size={12} /> Remove
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 
-                    return (
-                      <div key={severity} className="space-y-1">
-                        <div className="flex justify-between text-slate-600 font-medium">
-                          <span className="capitalize">{severity}</span>
-                          <span className="font-bold text-slate-800">{count} ({pct}%)</span>
-                        </div>
-                        <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${
-                              severity === 'critical' ? 'bg-red-500' : severity === 'high' ? 'bg-orange-500' : severity === 'medium' ? 'bg-yellow-500' : 'bg-blue-500'
-                            }`}
-                            style={{ width: `${pct}%` }}
-                          ></div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+  const renderIncidentsTable = (title, subtitle, rows, showFilters = true) => (
+    <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h2 className="text-base font-bold text-slate-900">{title}</h2>
+          <p className="text-xs text-slate-500">{subtitle}</p>
+        </div>
 
-              <div>
-                <h2 className="text-sm font-bold text-slate-850 uppercase tracking-wider mb-3">Category Breakdown</h2>
-                <div className="space-y-3 text-xs">
-                  {Object.keys(analytics.categoryBreakdown).map(cat => {
-                    const count = analytics.categoryBreakdown[cat] || 0;
-                    const total = analytics.stats.totalRequests || 1;
-                    const pct = ((count / total) * 100).toFixed(0);
-
-                    return (
-                      <div key={cat} className="space-y-1">
-                        <div className="flex justify-between text-slate-600 font-medium">
-                          <span className="capitalize">{cat}</span>
-                          <span className="font-bold text-slate-800">{count} ({pct}%)</span>
-                        </div>
-                        <div className="h-2 w-full bg-slate-100 rounded-full overflow-hidden">
-                          <div
-                            className="h-full rounded-full bg-primary"
-                            style={{ width: `${pct}%` }}
-                          ></div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
+        {showFilters && (
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { id: 'all', label: `All (${incidents.length})` },
+              { id: 'pending', label: `Pending (${pendingRequestsCount})` },
+              { id: 'active', label: `Active (${activeRescuesCount})` },
+              { id: 'completed', label: `Review Proof (${awaitingReviewCount})` },
+              { id: 'confirmed', label: `Confirmed (${confirmedCount})` }
+            ].map((pill) => (
+              <button
+                key={pill.id}
+                type="button"
+                onClick={() => setIncidentStatusFilter(pill.id)}
+                className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
+                  incidentStatusFilter === pill.id
+                    ? 'bg-emerald-700 text-white'
+                    : 'border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                {pill.label}
+              </button>
+            ))}
           </div>
         )}
+      </div>
 
-      </main>
+      <div tabIndex={0} role="region" aria-labelledby="incidents-table-caption" className="admin-table-wrapper">
+        <table className="admin-responsive-table w-full border-collapse text-left text-xs">
+          <caption id="incidents-table-caption" className="sr-only">
+            Emergency dispatch and rescue missions table
+          </caption>
+          <thead>
+            <tr className="border-b border-slate-100 bg-slate-50 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+              <th className="p-3">Incident / Severity</th>
+              <th className="p-3">Reporter</th>
+              <th className="p-3">Coordinates</th>
+              <th className="p-3">Status</th>
+              <th className="p-3">Dispatch &amp; Controls</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100">
+            {rows.length === 0 ? (
+              <tr>
+                <td colSpan="5" className="p-8 text-center text-slate-400">
+                  No emergency records match this view
+                </td>
+              </tr>
+            ) : (
+              rows.map((inc) => (
+                <tr
+                  key={inc._id}
+                  id={`incident-row-${inc._id}`}
+                  className={`transition-colors hover:bg-slate-50/70 ${
+                    highlightedIncidentId === inc._id ? 'bg-amber-50 ring-2 ring-amber-300' : ''
+                  }`}
+                >
+                  <td data-label="Incident" className="p-3">
+                    <div className="font-bold text-slate-900">{inc.title}</div>
+                    <div className="mt-1 flex items-center gap-1.5">
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${getSeverityBadge(
+                          inc.severity
+                        )}`}
+                      >
+                        {inc.severity}
+                      </span>
+                      <span className="capitalize text-slate-500">{inc.category}</span>
+                    </div>
+                  </td>
+                  <td data-label="Reporter" className="p-3">
+                    <div className="font-semibold text-slate-800">
+                      {inc.createdBy?.name || 'Anonymous Guest'}
+                    </div>
+                    <div className="mt-0.5 text-slate-500">{inc.emergencyContact}</div>
+                  </td>
+                  <td data-label="Coordinates" className="p-3 font-mono text-slate-500">
+                    {inc.location?.coordinates?.length >= 2
+                      ? `${inc.location.coordinates[1].toFixed(4)}, ${inc.location.coordinates[0].toFixed(4)}`
+                      : 'N/A'}
+                  </td>
+                  <td data-label="Status" className="p-3">
+                    <span
+                      className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold uppercase ${getStatusBadge(
+                        inc.status
+                      )}`}
+                    >
+                      {inc.status.replace('_', ' ')}
+                    </span>
+                  </td>
+                  <td data-label="Dispatch" className="p-3">
+                    {inc.status === 'completed' ? (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedIncidentForReview(inc)}
+                        className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-[11px] font-bold text-amber-800 transition hover:bg-amber-100"
+                      >
+                        Review Proof
+                      </button>
+                    ) : ['confirmed', 'cancelled', 'rejected'].includes(inc.status) ? (
+                      <span className="text-xs font-medium capitalize italic text-slate-400">
+                        {inc.status.replace('_', ' ')}
+                      </span>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <select
+                          aria-label={`Assign responder for ${inc.title}`}
+                          value={inc.assignedVolunteer?._id || ''}
+                          onChange={(e) => handleAssignVolunteer(inc._id, e.target.value)}
+                          className="rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs text-slate-800 focus:border-emerald-600 focus:bg-white focus:outline-none"
+                        >
+                          <option value="">-- Select Volunteer --</option>
+                          {approvedVolunteers.map((v) => (
+                            <option key={v._id} value={v._id}>
+                              {v.name} ({v.isOnline ? 'Online' : 'Offline'})
+                            </option>
+                          ))}
+                        </select>
 
-      {selectedIncidentForReview && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-white border border-slate-200 w-full max-w-lg rounded-3xl p-6 shadow-2xl relative animate-in fade-in zoom-in-95 duration-200">
-            <h3 className="text-base font-bold text-slate-800 uppercase tracking-wider mb-4 border-b pb-2">
-              Review Rescue Proof & Resolution
-            </h3>
-            
-            <div className="space-y-4 text-xs">
-              <div>
-                <p className="font-extrabold text-slate-500 uppercase tracking-wider mb-1">Incident Title</p>
-                <p className="text-slate-800 font-semibold">{selectedIncidentForReview.title}</p>
-              </div>
+                        {inc.assignedVolunteer && (
+                          <button
+                            type="button"
+                            onClick={() => handleAssignVolunteer(inc._id, '')}
+                            className="rounded-xl border border-red-200 bg-red-50 p-1.5 text-red-600 transition hover:bg-red-100"
+                            title="Unassign volunteer"
+                          >
+                            <UserMinus size={14} />
+                          </button>
+                        )}
 
-              <div>
-                <p className="font-extrabold text-slate-500 uppercase tracking-wider mb-1">Volunteer Responder</p>
-                <p className="text-slate-800 font-semibold">
-                  {selectedIncidentForReview.assignedVolunteer?.name || 'Assigned Volunteer'}
-                </p>
-              </div>
+                        <button
+                          type="button"
+                          onClick={() => requestRejectIncident(inc)}
+                          className="rounded-xl border border-red-200 bg-red-50 p-1.5 text-red-600 transition hover:bg-red-100"
+                          title="Reject emergency request"
+                        >
+                          <X size={14} />
+                        </button>
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
 
-              <div>
-                <p className="font-extrabold text-slate-500 uppercase tracking-wider mb-1">Resolution Summary Report</p>
-                <p className="bg-slate-50 border border-slate-200 rounded-xl p-3 text-slate-650 leading-relaxed max-h-24 overflow-y-auto">
-                  {selectedIncidentForReview.resolutionReport || 'No report submitted.'}
-                </p>
-              </div>
+  return (
+    <div className="min-h-screen bg-[#f8fafc] text-slate-800 lg:flex">
+      {/* Desktop Left Sidebar */}
+      <aside className="hidden w-64 shrink-0 border-r border-slate-200 bg-white lg:sticky lg:top-0 lg:block lg:h-screen">
+        {renderSidebarContent(false)}
+      </aside>
 
-              {selectedIncidentForReview.resolutionImage && (
-                <div>
-                  <p className="font-extrabold text-slate-500 uppercase tracking-wider mb-1.5">Confirmation Image (Proof)</p>
-                  <div className="rounded-2xl overflow-hidden border border-slate-200 bg-slate-50 flex items-center justify-center max-h-60">
-                    <img 
-                      src={selectedIncidentForReview.resolutionImage} 
-                      alt="Rescue Confirmation Proof" 
-                      className="max-h-60 object-contain"
-                    />
+      {/* Mobile Navigation Drawer (< lg) */}
+      <dialog
+        ref={mobileDrawerRef}
+        aria-label="Admin navigation menu"
+        onClick={(e) => {
+          if (e.target === mobileDrawerRef.current) {
+            mobileDrawerRef.current.close();
+          }
+        }}
+        className="m-0 h-dvh max-h-none w-72 max-w-[85vw] border-r border-slate-200 bg-white p-0 shadow-2xl"
+      >
+        {renderSidebarContent(true)}
+      </dialog>
+
+      {/* Main Content Area */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Top Utility Header */}
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 sm:px-6">
+          <div className="flex flex-1 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => mobileDrawerRef.current?.showModal()}
+              aria-label="Open navigation menu"
+              className="rounded-xl border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 lg:hidden"
+            >
+              <Menu size={18} />
+            </button>
+
+            <div className="relative w-full max-w-md">
+              <Search
+                size={15}
+                className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search emergencies, volunteers, users, audit records..."
+                aria-label="Search dashboard records"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50/80 py-2 pr-3 pl-9 text-xs text-slate-800 placeholder:text-slate-400 focus:border-emerald-600 focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <div
+              className={`hidden items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold md:inline-flex ${
+                socketConnected
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : 'border-amber-200 bg-amber-50 text-amber-700'
+              }`}
+            >
+              <span
+                className={`h-1.5 w-1.5 rounded-full ${
+                  socketConnected ? 'bg-emerald-600' : 'bg-amber-500'
+                }`}
+              />
+              <span>{socketConnected ? 'System Optimal' : 'Socket Syncing'}</span>
+            </div>
+
+            <div className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-600 xl:inline-flex">
+              <Calendar size={13} className="text-slate-400" />
+              <span>{todayFormatted}</span>
+            </div>
+
+            <button
+              type="button"
+              onClick={fetchData}
+              disabled={loading}
+              aria-label="Refresh dashboard data"
+              title="Refresh data"
+              className="rounded-xl border border-slate-200 bg-white p-2 text-slate-500 transition hover:bg-slate-50 hover:text-slate-800"
+            >
+              <RefreshCw size={15} className={loading ? 'animate-spin text-emerald-700' : ''} />
+            </button>
+
+            {/* Notifications Popover */}
+            <div ref={notifRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setShowNotifications((prev) => !prev)}
+                aria-label="Open notifications"
+                className="relative rounded-xl border border-slate-200 bg-white p-2 text-slate-600 transition hover:bg-slate-50"
+              >
+                <Bell size={16} />
+                {unreadCount > 0 && (
+                  <span className="absolute -top-1 -right-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                    {unreadCount}
+                  </span>
+                )}
+              </button>
+
+              {showNotifications && (
+                <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl">
+                  <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50 px-4 py-3">
+                    <h3 className="text-xs font-bold text-slate-800">Alerts &amp; Notifications</h3>
+                    {unreadCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={markAllAsRead}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 hover:text-emerald-800"
+                      >
+                        <CheckCheck size={13} /> Mark all read
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="max-h-72 divide-y divide-slate-100 overflow-y-auto">
+                    {notifications.length === 0 ? (
+                      <div className="p-6 text-center text-xs text-slate-400">
+                        No notifications received yet
+                      </div>
+                    ) : (
+                      notifications.map((notif) => (
+                        <button
+                          key={notif._id}
+                          type="button"
+                          onClick={() => handleNotifClick(notif)}
+                          className={`flex w-full gap-3 p-3 text-left text-xs transition hover:bg-slate-50 ${
+                            notif.read ? 'bg-white' : 'bg-emerald-50/40'
+                          }`}
+                        >
+                          <div
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${getNotifIconColor(
+                              notif.type
+                            )}`}
+                          >
+                            <LifeBuoy size={13} />
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <p className={`font-semibold ${notif.read ? 'text-slate-500' : 'text-slate-900'}`}>
+                              {notif.title}
+                            </p>
+                            <p className="break-words text-slate-500">{notif.message}</p>
+                            <p className="flex items-center gap-1 pt-0.5 text-[10px] text-slate-400">
+                              <Clock size={10} />
+                              {new Date(notif.createdAt).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit'
+                              })}
+                            </p>
+                          </div>
+                        </button>
+                      ))
+                    )}
                   </div>
                 </div>
               )}
             </div>
 
-            <div className="mt-6 flex space-x-3">
-              <button
-                onClick={() => handleConfirmResolution(selectedIncidentForReview._id)}
-                className="flex-1 py-2.5 bg-primary hover:bg-primary-light text-white font-extrabold rounded-xl transition shadow-sm"
-              >
-                Confirm Rescue
-              </button>
-              <button
-                onClick={() => setSelectedIncidentForReview(null)}
-                className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl transition"
-              >
-                Cancel
-              </button>
+            <Link
+              to="/"
+              className="hidden items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 transition hover:bg-slate-50 sm:inline-flex"
+            >
+              <span>Public Site</span>
+              <ExternalLink size={12} />
+            </Link>
+
+            <div className="flex items-center gap-2.5 pl-1">
+              <div className="flex h-8 w-8 items-center justify-center rounded-full bg-emerald-700 text-xs font-bold text-white">
+                {getInitials(user?.name)}
+              </div>
+              <div className="hidden text-left sm:block">
+                <p className="text-xs font-bold leading-tight text-slate-900">{user?.name}</p>
+                <p className="text-[10px] font-medium text-slate-500">Platform Admin</p>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        </header>
+
+        {/* Main Workspace Canvas */}
+        <main className="mx-auto w-full max-w-7xl flex-1 space-y-6 p-4 sm:p-6">
+          {feedback && (
+            <div
+              role="status"
+              className={`flex items-center justify-between rounded-xl border px-4 py-3 text-xs font-semibold ${
+                feedback.type === 'error'
+                  ? 'border-red-200 bg-red-50 text-red-700'
+                  : 'border-emerald-200 bg-emerald-50 text-emerald-800'
+              }`}
+            >
+              <span>{feedback.message}</span>
+              <button
+                type="button"
+                onClick={() => setFeedback(null)}
+                aria-label="Dismiss notification"
+                className="rounded p-0.5 hover:bg-black/5"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
+          {/* TAB 1: DASHBOARD OVERVIEW */}
+          {activeTab === 'dashboard' && (
+            <div className="space-y-6">
+              {/* Hero Command Banner */}
+              <section className="flex flex-col justify-between gap-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:flex-row lg:items-center">
+                <div className="space-y-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-semibold text-emerald-800">
+                      <ShieldCheck size={13} /> Authoritative Command
+                    </span>
+                    <span className="inline-flex items-center gap-1.5 text-xs text-slate-500">
+                      <Calendar size={13} /> {todayFormatted}
+                    </span>
+                  </div>
+
+                  <div>
+                    <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 sm:text-[26px]">
+                      Welcome, {user?.name || 'Administrator'}!
+                    </h1>
+                    <p className="mt-1 text-xs text-slate-500 sm:text-sm">
+                      Multi-Zone Emergency Dispatch Command &amp; Real-Time Rescue Coordination Panel.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => selectTab('live_map')}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-emerald-800"
+                    >
+                      <MapIcon size={14} />
+                      <span>Open Live Map</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectTab('incidents')}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                    >
+                      <ShieldAlert size={14} />
+                      <span>Dispatch Queue</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectTab('users')}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-4 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                    >
+                      <Users size={14} />
+                      <span>Manage Users</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* System Health Panel */}
+                <div className="w-full shrink-0 rounded-2xl border border-slate-200 bg-slate-50/70 p-4 lg:w-80">
+                  <div className="mb-3 flex items-center gap-2">
+                    <span
+                      className={`h-2 w-2 rounded-full ${
+                        socketConnected ? 'bg-emerald-600' : 'bg-amber-500'
+                      }`}
+                    />
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-slate-600">
+                      System Health: {socketConnected ? 'Optimal' : 'Syncing'}
+                    </span>
+                  </div>
+
+                  <div className="space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">Database Sync</span>
+                      <span className="font-semibold text-emerald-700">
+                        {analytics ? 'Online (MongoDB)' : 'Connecting...'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">Socket Broker</span>
+                      <span
+                        className={`font-semibold ${
+                          socketConnected ? 'text-emerald-700' : 'text-amber-600'
+                        }`}
+                      >
+                        {socketConnected ? 'Active (WebSocket)' : 'Reconnecting'}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">RBAC &amp; JWT Guard</span>
+                      <span className="font-semibold text-emerald-700">Enforced</span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-slate-500">Pending Approvals</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUserRoleFilter('pending');
+                          selectTab('users');
+                        }}
+                        className={`font-semibold hover:underline ${
+                          pendingVolunteersCount === 0 ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {pendingVolunteersCount === 0
+                          ? 'Zero Backlog'
+                          : `${pendingVolunteersCount} Pending`}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* 4 KPI Summary Cards */}
+              <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                <button
+                  type="button"
+                  onClick={() => selectTab('users')}
+                  className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs transition hover:border-emerald-300"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                      <Users size={18} />
+                    </div>
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                      Live Database
+                    </span>
+                  </div>
+                  <p className="mt-4 text-3xl font-extrabold text-slate-900">{totalAccountsCount}</p>
+                  <p className="mt-1 text-xs font-semibold text-slate-700">
+                    Registered Users &amp; Volunteers
+                  </p>
+                  <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
+                    <span>
+                      {analytics?.stats?.totalUsers ?? citizens.length} citizens ·{' '}
+                      {analytics?.stats?.totalVolunteers ?? volunteers.length} responders
+                    </span>
+                    <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => selectTab('incidents')}
+                  className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs transition hover:border-emerald-300"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                      <ShieldAlert size={18} />
+                    </div>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        pendingRequestsCount > 0
+                          ? 'bg-amber-50 text-amber-700'
+                          : 'bg-emerald-50 text-emerald-700'
+                      }`}
+                    >
+                      {pendingRequestsCount > 0 ? `${pendingRequestsCount} Pending` : 'All Triaged'}
+                    </span>
+                  </div>
+                  <p className="mt-4 text-3xl font-extrabold text-slate-900">
+                    {analytics?.stats?.totalRequests ?? incidents.length}
+                  </p>
+                  <p className="mt-1 text-xs font-semibold text-slate-700">Total Disaster Alerts</p>
+                  <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
+                    <span>
+                      Across {Object.keys(analytics?.categoryBreakdown || {}).length} emergency
+                      categories
+                    </span>
+                    <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => selectTab('live_map')}
+                  className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs transition hover:border-emerald-300"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                      <MapIcon size={18} />
+                    </div>
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                      {onlineVolunteersCount} Online
+                    </span>
+                  </div>
+                  <p className="mt-4 text-3xl font-extrabold text-slate-900">{activeRescuesCount}</p>
+                  <p className="mt-1 text-xs font-semibold text-slate-700">Active Rescue Missions</p>
+                  <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
+                    <span>Live volunteer field tracking</span>
+                    <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => selectTab('missions')}
+                  className="group rounded-2xl border border-slate-200 bg-white p-5 text-left shadow-xs transition hover:border-emerald-300"
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+                      <HeartHandshake size={18} />
+                    </div>
+                    <span
+                      className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${
+                        awaitingReviewCount > 0
+                          ? 'bg-amber-50 text-amber-700'
+                          : 'bg-emerald-50 text-emerald-700'
+                      }`}
+                    >
+                      {awaitingReviewCount > 0 ? `${awaitingReviewCount} Need Review` : 'All Verified'}
+                    </span>
+                  </div>
+                  <p className="mt-4 text-3xl font-extrabold text-slate-900">{confirmedCount}</p>
+                  <p className="mt-1 text-xs font-semibold text-slate-700">Confirmed Resolutions</p>
+                  <div className="mt-3 flex items-center justify-between text-[11px] text-slate-500">
+                    <span>
+                      {awaitingReviewCount > 0
+                        ? 'Review submitted proof'
+                        : 'Verified rescue completions'}
+                    </span>
+                    <ArrowRight size={13} className="transition group-hover:translate-x-0.5" />
+                  </div>
+                </button>
+              </section>
+
+              {/* Bottom 2-Column Breakdown & Readiness */}
+              <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+                {/* Left: Emergency Breakdown by Category */}
+                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                  <div className="mb-5 flex items-start justify-between">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">
+                        Emergency Breakdown by Category
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Current incident distribution across registered response categories
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => selectTab('analytics')}
+                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+                    >
+                      Analytics Ledger →
+                    </button>
+                  </div>
+
+                  <div className="space-y-4">
+                    {CATEGORY_ORDER.map((category) => {
+                      const count = analytics?.categoryBreakdown?.[category] || 0;
+                      const total = analytics?.stats?.totalRequests || incidents.length || 0;
+                      const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+
+                      return (
+                        <div key={category} className="space-y-1.5">
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="flex items-center gap-2 font-semibold capitalize text-slate-700">
+                              <span className="h-2 w-2 rounded-full bg-emerald-600" />
+                              {category}
+                            </span>
+                            <span className="font-semibold text-slate-700">
+                              {count} alerts{' '}
+                              <span className="font-normal text-slate-400">({pct}%)</span>
+                            </span>
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className="h-full rounded-full bg-emerald-600 transition-all duration-300"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Right: Responder Readiness & Priority Queue */}
+                <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                  <div className="mb-5 flex items-start justify-between">
+                    <div>
+                      <h2 className="text-sm font-bold text-slate-900">
+                        Responder Readiness &amp; Active Queue
+                      </h2>
+                      <p className="mt-0.5 text-xs text-slate-500">
+                        Real-time volunteer availability and priority emergency dispatches
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => selectTab('incidents')}
+                      className="text-xs font-semibold text-emerald-700 hover:text-emerald-800"
+                    >
+                      Manage Queue →
+                    </button>
+                  </div>
+
+                  <div className="space-y-4">
+                    {/* Volunteer Readiness Bar */}
+                    {(() => {
+                      const totalVol = volunteers.length;
+                      const onlinePct =
+                        totalVol > 0 ? Math.round((onlineVolunteersCount / totalVol) * 100) : 0;
+                      return (
+                        <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs font-bold text-slate-900">
+                              Volunteer Field Readiness
+                            </p>
+                            <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                              {onlinePct}% Online
+                            </span>
+                          </div>
+                          <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                            <div
+                              className="h-full rounded-full bg-emerald-700 transition-all duration-300"
+                              style={{ width: `${onlinePct}%` }}
+                            />
+                          </div>
+                          <p className="mt-2 text-[11px] text-slate-500">
+                            {approvedVolunteers.length} of {totalVol} volunteers approved ·{' '}
+                            {onlineVolunteersCount} online now
+                          </p>
+                        </div>
+                      );
+                    })()}
+
+                    {/* Top Priority Alerts */}
+                    <div className="space-y-2">
+                      {priorityQueuePreview.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-xs text-slate-400">
+                          No active or pending emergencies right now
+                        </div>
+                      ) : (
+                        priorityQueuePreview.map((inc) => (
+                          <div
+                            key={inc._id}
+                            className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-bold text-slate-900">
+                                {inc.title}
+                              </p>
+                              <div className="mt-1 flex items-center gap-2 text-[11px] text-slate-500">
+                                <span
+                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase ${getSeverityBadge(
+                                    inc.severity
+                                  )}`}
+                                >
+                                  {inc.severity}
+                                </span>
+                                <span className="capitalize">{inc.status.replace('_', ' ')}</span>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                inc.status === 'completed'
+                                  ? setSelectedIncidentForReview(inc)
+                                  : focusIncidentInQueue(inc._id)
+                              }
+                              className="shrink-0 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-[11px] font-semibold text-slate-700 transition hover:bg-slate-100"
+                            >
+                              {inc.status === 'completed' ? 'Review Proof' : 'Dispatch'}
+                            </button>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </div>
+          )}
+
+          {/* TAB 2: USERS & RESPONDERS */}
+          {activeTab === 'users' && renderUserTable()}
+
+          {/* TAB 3: LIVE OPERATIONS MAP */}
+          {activeTab === 'live_map' && (
+            <AdminOperationsMap
+              incidents={incidents}
+              volunteers={volunteers}
+              volunteerLocations={volunteerLocations}
+              onInspectIncident={focusIncidentInQueue}
+            />
+          )}
+
+          {/* TAB 4: EMERGENCY REQUESTS */}
+          {activeTab === 'incidents' &&
+            renderIncidentsTable(
+              'Emergency Dispatch Queue',
+              'Triage incoming alerts, assign approved responders, and review completed rescues',
+              filteredIncidents,
+              true
+            )}
+
+          {/* TAB 5: RESCUE MISSIONS */}
+          {activeTab === 'missions' &&
+            renderIncidentsTable(
+              'Rescue Missions Lifecycle',
+              'Track active volunteer dispatches, review uploaded proof, and confirm completions',
+              missionIncidents,
+              false
+            )}
+
+          {/* TAB 6: ANALYTICS & AUDIT */}
+          {activeTab === 'analytics' && analytics && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+              {/* Audit Trails */}
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs lg:col-span-2">
+                <div className="mb-4 flex items-center justify-between">
+                  <div>
+                    <h2 className="text-base font-bold text-slate-900">Operations Audit Trails</h2>
+                    <p className="text-xs text-slate-500">
+                      Recent authenticated administrative and dispatch actions
+                    </p>
+                  </div>
+                  <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
+                    {analytics.recentActivities.length} Recent
+                  </span>
+                </div>
+
+                <div className="max-h-[460px] space-y-3 overflow-y-auto pr-1">
+                  {analytics.recentActivities.length === 0 ? (
+                    <p className="py-10 text-center text-xs text-slate-400">
+                      No audit logs recorded yet
+                    </p>
+                  ) : (
+                    analytics.recentActivities
+                      .filter((log) =>
+                        !normalizedQuery
+                          ? true
+                          : log.action?.toLowerCase().includes(normalizedQuery) ||
+                            log.user?.name?.toLowerCase().includes(normalizedQuery)
+                      )
+                      .map((log) => (
+                        <div
+                          key={log._id}
+                          className="space-y-1.5 rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-xs"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <span className="font-mono font-bold text-emerald-700">{log.action}</span>
+                            <span className="text-[11px] text-slate-500">
+                              {new Date(log.createdAt).toLocaleString()}
+                            </span>
+                          </div>
+                          <div className="text-slate-600">
+                            Executed by:{' '}
+                            <span className="font-semibold text-slate-900">
+                              {log.user?.name || 'System'} ({log.user?.role || 'system'})
+                            </span>
+                          </div>
+                          {log.details && Object.keys(log.details).length > 0 && (
+                            <div className="rounded-lg border border-slate-200 bg-white p-2 font-mono text-[10px] text-slate-500">
+                              {JSON.stringify(log.details)}
+                            </div>
+                          )}
+                        </div>
+                      ))
+                  )}
+                </div>
+              </div>
+
+              {/* Severity & Category Breakdown */}
+              <div className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <div>
+                  <h2 className="mb-3 text-sm font-bold text-slate-900">Severity Breakdown</h2>
+                  <div className="space-y-3 text-xs">
+                    {SEVERITY_ORDER.map((severity) => {
+                      const count = analytics.severityBreakdown?.[severity] || 0;
+                      const total = analytics.stats?.totalRequests || 0;
+                      const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+
+                      return (
+                        <div key={severity} className="space-y-1">
+                          <div className="flex justify-between font-medium text-slate-600">
+                            <span className="capitalize">{severity}</span>
+                            <span className="font-bold text-slate-800">
+                              {count} ({pct}%)
+                            </span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className={`h-full rounded-full ${
+                                severity === 'critical'
+                                  ? 'bg-red-500'
+                                  : severity === 'high'
+                                    ? 'bg-orange-500'
+                                    : severity === 'medium'
+                                      ? 'bg-amber-500'
+                                      : 'bg-emerald-600'
+                              }`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div>
+                  <h2 className="mb-3 text-sm font-bold text-slate-900">Category Breakdown</h2>
+                  <div className="space-y-3 text-xs">
+                    {CATEGORY_ORDER.map((cat) => {
+                      const count = analytics.categoryBreakdown?.[cat] || 0;
+                      const total = analytics.stats?.totalRequests || 0;
+                      const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+
+                      return (
+                        <div key={cat} className="space-y-1">
+                          <div className="flex justify-between font-medium text-slate-600">
+                            <span className="capitalize">{cat}</span>
+                            <span className="font-bold text-slate-800">
+                              {count} ({pct}%)
+                            </span>
+                          </div>
+                          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                            <div
+                              className="h-full rounded-full bg-emerald-600"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 7: SYSTEM SETTINGS */}
+          {activeTab === 'settings' && (
+            <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <h2 className="text-base font-bold text-slate-900">Administrator Profile</h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Authenticated operator details for this command console session
+                </p>
+
+                <dl className="mt-5 space-y-3 text-xs">
+                  <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
+                    <dt className="font-medium text-slate-500">Operator Name</dt>
+                    <dd className="font-bold text-slate-900">{user?.name}</dd>
+                  </div>
+                  <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
+                    <dt className="font-medium text-slate-500">Email Address</dt>
+                    <dd className="font-semibold text-slate-800">{user?.email}</dd>
+                  </div>
+                  <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
+                    <dt className="font-medium text-slate-500">Access Role</dt>
+                    <dd className="font-bold uppercase text-emerald-700">{user?.role}</dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
+                <h2 className="text-base font-bold text-slate-900">Platform Telemetry &amp; Sync</h2>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Live backend API, database, and WebSocket transport diagnostics
+                </p>
+
+                <dl className="mt-5 space-y-3 text-xs">
+                  <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
+                    <dt className="font-medium text-slate-500">API Connection</dt>
+                    <dd className="font-semibold text-emerald-700">
+                      {analytics ? 'Connected' : 'Pending'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
+                    <dt className="font-medium text-slate-500">Real-Time Socket</dt>
+                    <dd
+                      className={`font-semibold ${
+                        socketConnected ? 'text-emerald-700' : 'text-amber-600'
+                      }`}
+                    >
+                      {socketConnected ? 'Connected (WebSocket)' : 'Disconnected / Reconnecting'}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-4 py-3">
+                    <dt className="font-medium text-slate-500">Unread Alerts</dt>
+                    <dd className="font-semibold text-slate-900">{unreadCount}</dd>
+                  </div>
+                </dl>
+
+                <div className="mt-5 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={fetchData}
+                    disabled={loading}
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-700 px-4 py-2 text-xs font-semibold text-white transition hover:bg-emerald-800"
+                  >
+                    <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+                    <span>Sync All Feeds</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </main>
+      </div>
+
+      {/* Native <dialog> Modals */}
+      <ProofReviewDialog
+        incident={selectedIncidentForReview}
+        onConfirm={handleConfirmResolution}
+        onClose={() => setSelectedIncidentForReview(null)}
+      />
+
+      <ConfirmActionDialog
+        actionState={confirmAction}
+        onConfirm={async () => {
+          if (confirmAction?.execute) {
+            await confirmAction.execute();
+          }
+        }}
+        onClose={() => setConfirmAction(null)}
+      />
     </div>
   );
 };
